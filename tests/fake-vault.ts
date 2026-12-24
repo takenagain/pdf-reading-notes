@@ -2,10 +2,16 @@ import type { NotesHost } from "../src/notes";
 
 // A vault in memory with the parts of Obsidian that the notes use. The metadata cache only knows what
 // sync() was told, so it can lag behind the files, as it does in Obsidian.
+// One turn of the event loop. Obsidian's file operations finish later than the call, so every read and write waits.
+const tick = (): Promise<void> => new Promise((done) => setImmediate(done));
+
 export class FakeVault implements NotesHost {
   readonly files = new Map<string, string>();
   private cache = new Map<string, string[]>();
   readonly writes: string[] = [];
+  // Where a file went: an operation that began on the old path writes to the file where it is now, as Obsidian's
+  // file objects do.
+  private readonly moved = new Map<string, string>();
 
   add(path: string, text = ""): void {
     this.files.set(path, text);
@@ -44,17 +50,31 @@ export class FakeVault implements NotesHost {
     return this.files.has(path);
   }
 
+  // The text is taken when the read starts, as a slow read does; it arrives one tick later.
   async read(path: string): Promise<string | undefined> {
-    return this.files.get(path);
+    const text = this.files.get(path);
+    await tick();
+    return text;
   }
 
   async process(path: string, change: (text: string) => string): Promise<string | undefined> {
-    const current = this.files.get(path);
+    // Like Obsidian's getFileByPath: the file is looked up when the call is made, then it may be renamed.
+    if (!this.files.has(path)) return undefined;
+    await tick();
+    const current = this.files.get(this.followed(path));
     if (current === undefined) return undefined;
     const next = change(current);
-    this.files.set(path, next);
-    this.writes.push(path);
+    await tick();
+    const target = this.followed(path);
+    this.files.set(target, next);
+    this.writes.push(target);
     return next;
+  }
+
+  private followed(path: string): string {
+    let now = path;
+    for (let next = this.moved.get(now); next !== undefined; next = this.moved.get(now)) now = next;
+    return now;
   }
 
   async create(path: string, text: string): Promise<void> {
@@ -65,12 +85,14 @@ export class FakeVault implements NotesHost {
   async move(from: string, to: string): Promise<void> {
     this.files.set(to, this.files.get(from) ?? "");
     this.files.delete(from);
+    this.moved.set(from, to);
   }
 
   // What Obsidian does on a rename of a file: the file moves first, the links follow later.
   renamePdf(from: string, to: string): void {
     this.files.set(to, this.files.get(from) ?? "");
     this.files.delete(from);
+    this.moved.set(from, to);
   }
 
   rewriteLinks(from: string, to: string): void {

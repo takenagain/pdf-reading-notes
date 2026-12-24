@@ -36,6 +36,12 @@ export class History {
     return change;
   }
 
+  // Drops the step that was just taken when it did nothing, so that it is neither undone nor redone.
+  discardTaken(undo: boolean): void {
+    if (undo) this.forward.pop();
+    else this.back.pop();
+  }
+
   // A note that was renamed or moved keeps its steps.
   moveNote(from: string, to: string): void {
     for (const change of [...this.back, ...this.forward]) if (change.note === from) change.note = to;
