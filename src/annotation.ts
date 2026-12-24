@@ -82,3 +82,10 @@ export function compareAnnotations(a: Annotation, b: Annotation, height?: (a: An
   const rb = b.place.rect;
   return ra && rb ? rb[3] - ra[3] : 0;
 }
+
+// The same place in the PDF: a second highlight of it recolours the first one instead of adding a second.
+export function samePlace(a: Place, b: Place): boolean {
+  const same = (x?: readonly number[], y?: readonly number[]) =>
+    x === undefined || y === undefined ? x === y : x.length === y.length && x.every((n, i) => n === y[i]);
+  return a.page === b.page && same(a.selection, b.selection) && same(a.rect, b.rect);
+}

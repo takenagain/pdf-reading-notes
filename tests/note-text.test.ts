@@ -326,7 +326,8 @@ describe("random notes with annotations between user text", () => {
           text = next;
         } else {
           const next = removeBlock(text, target);
-          expect(next.startsWith(text.slice(0, target.from))).toBe(true);
+          // When the block was the last one, its blank line before goes too.
+          expect(next.startsWith(text.slice(0, target.from).replace(/\r?\n$/, ""))).toBe(true);
           expect(words(next)).toBe(words(text.slice(0, target.from) + text.slice(target.to)));
           expect(readBlocks(next, NOTE).some((b) => b.id === target.id)).toBe(false);
           text = next;
@@ -457,6 +458,6 @@ describe("removing and inserting keep the rest", () => {
   it("removes the last block of a note", () => {
     const text = "before\n\n> [!pdf|red] [[a.pdf#page=1]]\n> c\n\n^r1\n";
     const [b] = readBlocks(text, NOTE);
-    expect(removeBlock(text, b)).toBe("before\n\n");
+    expect(removeBlock(text, b)).toBe("before\n");
   });
 });

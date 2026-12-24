@@ -260,6 +260,7 @@ export function removeBlock(text: string, block: Block): string {
   else if (text[stop] === "\n") stop += 1;
   const head = text.slice(0, block.from);
   const tail = text.slice(stop);
+  if (head.endsWith(eol + eol) && tail === "") return head.slice(0, -eol.length);
   if (head.endsWith(eol + eol) && tail.startsWith(eol)) return head + tail.slice(eol.length);
   return head + tail;
 }

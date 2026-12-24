@@ -1,0 +1,320 @@
+import { describe, expect, it } from "vitest";
+import { type Annotation, type Written } from "../src/annotation";
+import { PdfNotes } from "../src/notes";
+import { rng, randomText } from "./random";
+import { FakeVault } from "./fake-vault";
+
+const PDF = "library/papers/DualPath.pdf";
+const NOTE = "library/papers/DualPath notes.md";
+
+function setup(files: Record<string, string> = {}, seed = 1) {
+  const vault = new FakeVault();
+  vault.add(PDF);
+  for (const [path, text] of Object.entries(files)) vault.add(path, text);
+  vault.sync();
+  const notes = new PdfNotes(vault, rng(seed));
+  return { vault, notes };
+}
+
+const item = (page: number, from = 0, colour: Annotation["colour"] = "yellow", quote = "a quote"): Omit<Annotation, "id"> => ({
+  colour,
+  place: { page, selection: [from, 0, from, 5] },
+  quote,
+  comment: "",
+});
+
+describe("which note belongs to a PDF", () => {
+  const link = `[[DualPath.pdf#page=1&selection=1,0,1,5|Page 1]]`;
+  const block = `> [!pdf|green] ${link}\n> > text\n\n^b1\n`;
+
+  it("finds a note by one property value, several values, a wiki link, a Markdown link or a plain path", async () => {
+    const cases: [string, string][] = [
+      ["one", '---\nannotates: "[[DualPath.pdf]]"\n---\n'],
+      ["several", '---\nannotates:\n  - "[[Other.pdf]]"\n  - "[[DualPath.pdf]]"\n---\n'],
+      ["markdown", '---\nannotates: "[DualPath](library/papers/DualPath.pdf)"\n---\n'],
+      ["plain", "---\nannotates: library/papers/DualPath.pdf\n---\n"],
+    ];
+    for (const [name, text] of cases) {
+      const { notes } = setup({ [`x/${name}.md`]: text + block });
+      const found = await notes.load(PDF);
+      expect(found.map((w) => w.note), name).toEqual([`x/${name}.md`]);
+    }
+  });
+
+  it("finds the note at the default place when its properties were damaged, if it holds callouts to the PDF", async () => {
+    const { notes } = setup({ [NOTE]: `> [!pdf|green] ${link}\n> > text\n\n^b1\n` });
+    expect((await notes.load(PDF)).map((w) => w.id)).toEqual(["b1"]);
+    expect(notes.noteOf(PDF)).toBe(NOTE);
+  });
+
+  it("leaves a note at the default place that has no sign of the PDF alone and takes the next free name", async () => {
+    const { notes, vault } = setup({ [NOTE]: "my own notes\n" });
+    await notes.load(PDF);
+    await notes.add(PDF, [item(1)]);
+    expect(vault.files.get(NOTE)).toBe("my own notes\n");
+    expect(vault.files.has("library/papers/DualPath notes 2.md")).toBe(true);
+  });
+
+  it("only counts callouts that link to this PDF", async () => {
+    const { notes } = setup({
+      "x/mixed.md": '---\nannotates: "[[DualPath.pdf]]"\n---\n' + "> [!pdf|red] [[Other.pdf#page=1]]\n",
+    });
+    expect(await notes.load(PDF)).toEqual([]);
+  });
+
+  it("puts the note of a PDF in an attachments folder one folder up", async () => {
+    const { vault, notes } = setup();
+    vault.add("library/attachments/Paper.pdf");
+    await notes.add("library/attachments/Paper.pdf", [item(1)]);
+    expect(vault.files.has("library/Paper notes.md")).toBe(true);
+  });
+
+  it("gives the annotations of sync copies together, one per id, and the default note first", async () => {
+    const copy = (id: string) => `> [!pdf|green] ${link}\n> > text\n\n^${id}\n`;
+    const { notes } = setup({
+      [NOTE]: '---\nannotates: "[[DualPath.pdf]]"\n---\n' + copy("same"),
+      "library/papers/DualPath notes (conflicted copy).md": '---\nannotates: "[[DualPath.pdf]]"\n---\n' + copy("same") + copy("other"),
+    });
+    const found = await notes.load(PDF);
+    expect(found.map((w) => w.id).sort()).toEqual(["other", "same"]);
+    expect(found.find((w) => w.id === "same")?.note).toBe(NOTE);
+  });
+});
+
+describe("adding annotations", () => {
+  it("creates the note at the default place with the property, at the first annotation", async () => {
+    const { vault, notes } = setup();
+    expect(await notes.load(PDF)).toEqual([]);
+    expect(vault.files.has(NOTE)).toBe(false);
+    const [written] = await notes.add(PDF, [item(1, 67)]);
+    const text = vault.files.get(NOTE) ?? "";
+    expect(text.startsWith('---\nannotates: "[[DualPath.pdf]]"\n---\n\n> [!pdf|yellow] [[DualPath.pdf#page=1&selection=67,0,67,5|Page 1]]\n> > a quote\n\n^')).toBe(true);
+    expect(written).toMatchObject({ colour: "yellow", quote: "a quote", note: NOTE, place: { page: 1, selection: [67, 0, 67, 5] } });
+    expect(notes.of(PDF)).toHaveLength(1);
+  });
+
+  it("is seen at once by of, although the metadata cache has not caught up", async () => {
+    const { notes } = setup();
+    await notes.add(PDF, [item(2)]);
+    expect(notes.of(PDF).map((w) => w.place.page)).toEqual([2]);
+  });
+
+  it("puts a new annotation after its predecessor and the user's text below it, before the next heading", async () => {
+    const { vault, notes } = setup();
+    await notes.add(PDF, [item(1, 10, "yellow", "first")]);
+    await notes.add(PDF, [item(3, 5, "green", "third")]);
+    vault.files.set(NOTE, (vault.files.get(NOTE) ?? "") + "My thoughts below the third.\n\n## Next\n");
+    await notes.add(PDF, [item(3, 40, "blue", "fourth")]);
+    const text = vault.files.get(NOTE) ?? "";
+    expect(text.indexOf("fourth")).toBeGreaterThan(text.indexOf("My thoughts"));
+    expect(text.indexOf("fourth")).toBeLessThan(text.indexOf("## Next"));
+    expect(notes.of(PDF).map((w) => w.quote)).toEqual(["first", "third", "fourth"]);
+  });
+
+  it("recolours the existing annotation for the same selection again", async () => {
+    const { notes } = setup();
+    await notes.add(PDF, [item(1, 3)]);
+    const [again] = await notes.add(PDF, [item(1, 3, "red")]);
+    expect(notes.of(PDF)).toHaveLength(1);
+    expect(again.colour).toBe("red");
+  });
+
+  it("writes a whole selection over several pages as one change, undone at once", async () => {
+    const { vault, notes } = setup();
+    await notes.add(PDF, [item(1, 1), item(2, 1)]);
+    expect(notes.of(PDF)).toHaveLength(2);
+    expect(await notes.undo(PDF)).toBe(true);
+    expect(notes.of(PDF)).toHaveLength(0);
+    expect(vault.files.get(NOTE)).toBe('---\nannotates: "[[DualPath.pdf]]"\n---\n');
+  });
+});
+
+describe("changing annotations", () => {
+  it("recolours, comments and removes, and the notes show it at once", async () => {
+    const { notes, vault } = setup();
+    const [a] = await notes.add(PDF, [item(1, 1)]);
+    expect(await notes.recolour(PDF, a, "purple")).toBe(true);
+    expect(await notes.comment(PDF, a, "  my comment\n\nsecond  ")).toBe(true);
+    expect(notes.of(PDF)[0]).toMatchObject({ colour: "purple", comment: "  my comment\n\nsecond" });
+    expect(await notes.remove(PDF, notes.of(PDF)[0])).toBe(true);
+    expect(notes.of(PDF)).toEqual([]);
+    expect(vault.files.get(NOTE)).toBe('---\nannotates: "[[DualPath.pdf]]"\n---\n');
+  });
+
+  it("serialises two quick changes to one note, so both are kept", async () => {
+    const { notes } = setup();
+    const [a, b] = await notes.add(PDF, [item(1, 1), item(2, 1)]);
+    await Promise.all([notes.recolour(PDF, a, "blue"), notes.comment(PDF, b, "typed while coloured")]);
+    const found = notes.of(PDF);
+    expect(found.find((w) => w.id === a.id)?.colour).toBe("blue");
+    expect(found.find((w) => w.id === b.id)?.comment).toBe("typed while coloured");
+  });
+
+  it("undoes byte for byte while the note is as the change left it, and redoes", async () => {
+    const { vault, notes } = setup({ [NOTE]: '---\nannotates: "[[DualPath.pdf]]"\n---\n\nmine\r\n\r\n' });
+    await notes.load(PDF);
+    const original = vault.files.get(NOTE);
+    const [a] = await notes.add(PDF, [item(1, 1)]);
+    await notes.comment(PDF, a, "later");
+    expect(await notes.undo(PDF)).toBe(true);
+    expect(await notes.undo(PDF)).toBe(true);
+    expect(vault.files.get(NOTE)).toBe(original);
+    expect(await notes.redo(PDF)).toBe(true);
+    expect(notes.of(PDF)).toHaveLength(1);
+  });
+
+  it("after a foreign change, undo takes back only its own annotation and keeps the user's text", async () => {
+    const { vault, notes } = setup();
+    const [a] = await notes.add(PDF, [item(1, 1)]);
+    vault.files.set(NOTE, (vault.files.get(NOTE) ?? "") + "\nWritten on the iPad.\n");
+    expect(await notes.undo(PDF)).toBe(true);
+    const text = vault.files.get(NOTE) ?? "";
+    expect(text).toContain("Written on the iPad.");
+    expect(text).not.toContain(a.id);
+  });
+
+  it("puts a removed annotation back where it was when its removal is undone", async () => {
+    const { notes, vault } = setup();
+    await notes.add(PDF, [item(1, 1, "yellow", "one")]);
+    const [two] = await notes.add(PDF, [item(2, 1, "green", "two")]);
+    const before = vault.files.get(NOTE);
+    await notes.remove(PDF, two);
+    expect(await notes.undo(PDF)).toBe(true);
+    expect(vault.files.get(NOTE)).toBe(before);
+  });
+
+  it("does not change a comment's block when the sync replaced the note without it", async () => {
+    const { notes, vault } = setup();
+    const [a] = await notes.add(PDF, [item(1, 1)]);
+    vault.files.set(NOTE, "replaced by sync\n");
+    expect(await notes.comment(PDF, a, "typed")).toBe(false);
+    expect(vault.files.get(NOTE)).toBe("replaced by sync\n");
+  });
+
+  it("creates a new note when the note was deleted while the PDF was open", async () => {
+    const { notes, vault } = setup();
+    await notes.add(PDF, [item(1, 1)]);
+    vault.files.delete(NOTE);
+    notes.forget(NOTE);
+    const [again] = await notes.add(PDF, [item(2, 1)]);
+    expect(again.place.page).toBe(2);
+    expect(vault.files.has(NOTE)).toBe(true);
+    expect(notes.of(PDF).map((w) => w.place.page)).toEqual([2]);
+  });
+});
+
+describe("renames", () => {
+  it("keeps the annotations while Obsidian has renamed the PDF but not yet its links", async () => {
+    const { vault, notes } = setup();
+    await notes.add(PDF, [item(1, 1)]);
+    const moved = "library/books/DualPath.pdf";
+    vault.renamePdf(PDF, moved);
+    await notes.pdfMoved(PDF, moved);
+    expect(notes.of(moved)).toHaveLength(1);
+    vault.rewriteLinks(PDF, moved);
+    expect(notes.of(moved)).toHaveLength(1);
+  });
+
+  it("moves the note at the default place along with the PDF", async () => {
+    const { vault, notes } = setup();
+    await notes.add(PDF, [item(1, 1)]);
+    const moved = "library/books/DualPath.pdf";
+    vault.renamePdf(PDF, moved);
+    await notes.pdfMoved(PDF, moved);
+    expect(vault.files.has("library/books/DualPath notes.md")).toBe(true);
+    expect(vault.files.has(NOTE)).toBe(false);
+  });
+
+  it("does not lose a comment typed while Obsidian rewrites the links of the note", async () => {
+    const { vault, notes } = setup();
+    const [a] = await notes.add(PDF, [item(1, 1)]);
+    const moved = "library/books/DualPath.pdf";
+    vault.renamePdf(PDF, moved);
+    const pending = notes.pdfMoved(PDF, moved);
+    const typed = notes.comment(moved, a, "typed in the race");
+    await pending;
+    expect(await typed).toBe(true);
+    vault.rewriteLinks(PDF, moved);
+    expect(notes.of(moved)[0].comment).toBe("typed in the race");
+  });
+
+  it("follows a note that was moved, with its undo steps", async () => {
+    const { vault, notes } = setup();
+    const [a] = await notes.add(PDF, [item(1, 1)]);
+    const moved = "library/elsewhere/Notes.md";
+    vault.files.set(moved, vault.files.get(NOTE) ?? "");
+    vault.files.delete(NOTE);
+    notes.noteMoved(NOTE, moved);
+    expect(await notes.comment(PDF, { ...a, note: moved }, "after move")).toBe(true);
+    expect(await notes.undo(PDF)).toBe(true);
+    expect(vault.files.get(moved)).not.toContain("after move");
+  });
+});
+
+describe("the changed signal", () => {
+  it("fires once per change of its own, and once for a change from outside", async () => {
+    const { vault, notes } = setup();
+    const fired: string[] = [];
+    notes.changed.on((pdf) => fired.push(pdf));
+    const [a] = await notes.add(PDF, [item(1, 1)]);
+    expect(fired).toEqual([PDF]);
+    await notes.comment(PDF, a, "x");
+    expect(fired).toHaveLength(2);
+    await notes.refresh(NOTE);
+    expect(fired).toHaveLength(2);
+    vault.files.set(NOTE, vault.files.get(NOTE)!.replace("> > a quote", "> > edited quote"));
+    await notes.refresh(NOTE);
+    expect(fired).toEqual([PDF, PDF, PDF]);
+    await notes.refresh(NOTE);
+    expect(fired).toHaveLength(3);
+  });
+
+  it("fires when a note is deleted from outside", async () => {
+    const { vault, notes } = setup();
+    await notes.add(PDF, [item(1, 1)]);
+    const fired: string[] = [];
+    notes.changed.on((pdf) => fired.push(pdf));
+    vault.files.delete(NOTE);
+    await notes.refresh(NOTE);
+    expect(fired).toEqual([PDF]);
+    expect(notes.of(PDF)).toEqual([]);
+  });
+});
+
+describe("user text survives any number of random changes", () => {
+  it("keeps every user line in place, in order, across random operations and foreign edits", async () => {
+    const random = rng(99);
+    for (let round = 0; round < 60; round++) {
+      const { vault, notes } = setup({ [NOTE]: "" }, round + 1);
+      vault.files.set(NOTE, '---\nannotates: "[[DualPath.pdf]]"\n---\n\n# Start\n\n');
+      await notes.load(PDF);
+      const marks: string[] = [];
+      let made: Written[] = [];
+      for (let op = 0; op < 25; op++) {
+        const kind = random();
+        const current = notes.of(PDF);
+        if (kind < 0.25) {
+          const mark = `USER${round}x${op}END`;
+          marks.push(mark);
+          const text = vault.files.get(NOTE) ?? "";
+          vault.files.set(NOTE, text + `\n${mark} ${randomText(random, 8).replace(/[\r\n]/g, " ")}\n`);
+          await notes.refresh(NOTE);
+        } else if (kind < 0.5 || current.length === 0) {
+          made = await notes.add(PDF, [item(1 + Math.floor(random() * 4), Math.floor(random() * 300), "green", `q${op}`)]);
+        } else if (kind < 0.65) {
+          await notes.recolour(PDF, current[Math.floor(random() * current.length)], "blue");
+        } else if (kind < 0.8) {
+          await notes.comment(PDF, current[Math.floor(random() * current.length)], `comment ${op}\n\n- item`);
+        } else if (kind < 0.9) {
+          await notes.remove(PDF, current[Math.floor(random() * current.length)]);
+        } else {
+          await notes.undo(PDF);
+        }
+        const text = vault.files.get(NOTE) ?? "";
+        for (const mark of marks) expect(text.split(mark).length - 1, mark).toBe(1);
+        expect(text.startsWith('---\nannotates: "[[DualPath.pdf]]"\n---\n\n# Start\n')).toBe(true);
+      }
+      void made;
+    }
+  });
+});

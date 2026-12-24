@@ -4,7 +4,7 @@
 export type Edit = (text: string) => string;
 
 export interface Change {
-  note: string;
+  note: string; // path of the note; follows a rename
   before: string; // the note's text before the change, byte for byte
   after: string;
   undo: Edit; // takes the change's own annotation back, from whatever the note holds now
@@ -34,6 +34,11 @@ export class History {
     const change = this.forward.pop();
     if (change) this.back.push(change);
     return change;
+  }
+
+  // A note that was renamed or moved keeps its steps.
+  moveNote(from: string, to: string): void {
+    for (const change of [...this.back, ...this.forward]) if (change.note === from) change.note = to;
   }
 }
 

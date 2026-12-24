@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { colourOf, compareAnnotations, placeToSub, subToPlace, type Annotation } from "../src/annotation";
+import { colourOf, compareAnnotations, placeToSub, samePlace, subToPlace, type Annotation } from "../src/annotation";
 import { rng } from "./random";
 
 const at = (place: Annotation["place"], id = "a"): Annotation => ({ id, colour: "yellow", place, quote: "", comment: "" });
@@ -83,5 +83,15 @@ describe("reading order", () => {
     const height = (a: Annotation) => heights.get(a);
     expect(compareAnnotations(text, area, height)).toBeLessThan(0);
     expect(compareAnnotations(area, text, height)).toBeGreaterThan(0);
+  });
+});
+
+describe("same place", () => {
+  it("is true for the same selection or rectangle on the same page only", () => {
+    expect(samePlace({ page: 1, selection: [1, 2, 3, 4] }, { page: 1, selection: [1, 2, 3, 4] })).toBe(true);
+    expect(samePlace({ page: 1, selection: [1, 2, 3, 4] }, { page: 2, selection: [1, 2, 3, 4] })).toBe(false);
+    expect(samePlace({ page: 1, selection: [1, 2, 3, 4] }, { page: 1, selection: [1, 2, 3, 5] })).toBe(false);
+    expect(samePlace({ page: 1, rect: [0, 0, 1, 1] }, { page: 1 })).toBe(false);
+    expect(samePlace({ page: 3 }, { page: 3 })).toBe(true);
   });
 });

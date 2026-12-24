@@ -52,3 +52,12 @@ describe("textAfterStep", () => {
     expect(textAfterStep(c, "changed by sync\n", false)).toBe("changed by sync\n<redo>");
   });
 });
+
+describe("a moved note", () => {
+  it("keeps its steps under the new path", () => {
+    const h = new History();
+    h.push(change("a", "b"));
+    h.moveNote("n.md", "moved/n.md");
+    expect(h.takeUndo()?.note).toBe("moved/n.md");
+  });
+});
