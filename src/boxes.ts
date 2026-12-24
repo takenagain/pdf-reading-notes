@@ -43,6 +43,16 @@ export function inPercent(box: Box, page: { width: number; height: number }): Bo
   };
 }
 
+// The same box, counted from the top left corner of the origin (a page, for instance).
+export function relativeTo(box: Box, origin: { left: number; top: number }): Box {
+  return {
+    left: box.left - origin.left,
+    top: box.top - origin.top,
+    right: box.right - origin.left,
+    bottom: box.bottom - origin.top,
+  };
+}
+
 export function area(box: Box): number {
   return (box.right - box.left) * (box.bottom - box.top);
 }

@@ -1,5 +1,5 @@
 import type { Annotation } from "./annotation";
-import { area, contains, inPercent, joinLines, type Box } from "./boxes";
+import { area, contains, inPercent, joinLines, relativeTo, type Box } from "./boxes";
 import { Signal } from "./signal";
 import type { PdfPage, PdfViewer } from "./viewer";
 
@@ -70,7 +70,7 @@ export class Painter {
       el.style.height = `${box.bottom - box.top}%`;
     }
     if (box && dot) {
-      const mark = layer.createDiv({ cls: "prn-dot" });
+      const mark = layer.createDiv({ cls: `prn-dot prn-${annotation.colour}` });
       mark.style.left = `${box.right}%`;
       mark.style.top = `${(box.top + box.bottom) / 2}%`;
     }
@@ -125,11 +125,3 @@ function pointIn(item: HTMLElement, offset: number): { node: Node; offset: numbe
   return last ? { node: last, offset: last.data.length } : { node: item, offset: 0 };
 }
 
-function relativeTo(box: Box, frame: Box): Box {
-  return {
-    left: box.left - frame.left,
-    top: box.top - frame.top,
-    right: box.right - frame.left,
-    bottom: box.bottom - frame.top,
-  };
-}

@@ -1,0 +1,31 @@
+/* PDF Reading Notes, page side: highlights on the pages, the selection bar, the area tool.
+   Classes start with prn-. The colours are set once, on the colour class, and read by the rest. */
+
+.prn-yellow { --prn-colour: 255, 204, 0; }
+.prn-green { --prn-colour: 60, 170, 80; }
+.prn-blue { --prn-colour: 50, 120, 230; }
+.prn-red { --prn-colour: 230, 70, 70; }
+.prn-purple { --prn-colour: 150, 80, 210; }
+
+/* One layer above each rendered page. It takes no pointer, so the text stays selectable. */
+.prn-layer { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
+.prn-hl { position: absolute; background: rgba(var(--prn-colour), 0.4); mix-blend-mode: multiply; border-radius: 2px; }
+.prn-area { position: absolute; border: 1.5px solid rgb(var(--prn-colour)); }
+.prn-mark { position: absolute; left: -18px; top: 0; width: 12px; height: 12px; border-radius: 3px; background: rgb(var(--prn-colour)); pointer-events: auto; cursor: pointer; }
+.prn-dot { position: absolute; width: 6px; height: 6px; border-radius: 50%; background: rgb(var(--prn-colour)); transform: translate(-50%, -50%); }
+
+/* A page with a dark theme is inverted by Obsidian: multiply would vanish, so screen is used there. */
+.pdf-container.mod-themed .prn-hl { mix-blend-mode: screen; opacity: 0.75; }
+
+/* The selection bar: above the selection, or at the lower edge of the view on a touch screen. */
+.prn-bar { position: fixed; z-index: 1000; display: none; align-items: center; gap: 6px; padding: 6px 8px; border-radius: var(--radius-m); background: var(--background-primary); border: 1px solid var(--background-modifier-border); box-shadow: var(--shadow-s); }
+.prn-bar.is-shown { display: flex; }
+.prn-bar button { min-height: 28px; padding: 2px 8px; font-size: var(--font-ui-small); }
+.prn-bar .prn-swatch { width: 26px; min-width: 26px; height: 26px; min-height: 26px; padding: 0; border-radius: 50%; border: 1px solid var(--background-modifier-border); background: rgb(var(--prn-colour)); }
+.prn-bar-touch button { min-height: 44px; }
+.prn-bar-touch .prn-swatch { width: 44px; min-width: 44px; height: 44px; min-height: 44px; }
+
+/* Mark an area: a cover over the window while the tool runs, and the rectangle that is dragged. */
+.prn-area-cover { position: fixed; inset: 0; z-index: 999; cursor: crosshair; touch-action: none; }
+.prn-area-box { position: fixed; display: none; pointer-events: none; border: 2px dashed var(--interactive-accent); background: var(--interactive-accent-translucent); }
+.prn-area-box.is-shown { display: block; }
