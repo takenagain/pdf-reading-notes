@@ -18,6 +18,16 @@ describe("joinLines", () => {
     expect(joinLines([box(5, 5, 5, 20), box(5, 5, 20, 5)])).toEqual([]);
   });
 
+  it("does not join the lines of two columns across the gap between them", () => {
+    const left = box(60, 100, 280, 112);
+    const right = box(320, 100, 540, 112);
+    expect(joinLines([left, right])).toEqual([left, right]);
+  });
+
+  it("joins a piece that is near the line, even with a wide word space", () => {
+    expect(joinLines([box(10, 100, 40, 112), box(52, 100, 90, 112)])).toEqual([box(10, 100, 90, 112)]);
+  });
+
   it("does not join a box that barely touches the line", () => {
     expect(joinLines([box(0, 0, 10, 10), box(10, 8, 20, 18)])).toHaveLength(2);
   });
