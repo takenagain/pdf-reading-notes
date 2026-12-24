@@ -384,41 +384,43 @@ export class PdfNotes {
     return this.finish(pdf, status);
   }
 
+  // Adds the annotations to the note of the PDF, or to a new one when there is none or it was deleted meanwhile.
   private async insertNew(pdf: string, items: NewAnnotation[], height?: (a: Annotation) => number | undefined): Promise<Written[]> {
-    let note = this.noteOf(pdf) ?? (await this.createNote(pdf));
+    let path = this.noteOf(pdf) ?? (await this.createNote(pdf));
     for (let attempt = 0; attempt < 2; attempt++) {
-      const path = note;
-      const ids = new Set<string>();
-      const status = await this.queued(path, async () => {
-        let added: Annotation[] = [];
-        let before = "";
-        const after = await this.host.process(path, (current) => {
-          before = current;
-          added = [];
-          for (const item of items) {
-            const id = this.freshId(current, path);
-            added.push({ ...item, id });
-          }
-          return this.insertAll(current, path, pdf, added, height);
-        });
-        if (after === undefined) return { gone: true as const };
-        for (const a of added) ids.add(a.id);
-        this.remember(path, after, true);
-        const replay = added;
-        this.historyOf(pdf).push({
-          note: path,
-          before,
-          after,
-          undo: (t) => this.removeAll(t, path, [...ids]),
-          redo: (t) => this.insertAll(t, path, pdf, replay, height),
-        });
-        return { gone: false as const, after };
-      });
-      if (!status.gone) return readBlocks(status.after, path).filter((b) => ids.has(b.id));
+      const written = await this.queued(path, () => this.insertInto(pdf, path, items, height));
+      if (written) return written;
       this.forget(path);
-      note = await this.createNote(pdf);
+      path = await this.createNote(pdf);
     }
     return [];
+  }
+
+  // Undefined when the note is gone. One change for all the items, so that one undo takes them all back.
+  private async insertInto(pdf: string, path: string, items: NewAnnotation[], height?: (a: Annotation) => number | undefined): Promise<Written[] | undefined> {
+    let added: Annotation[] = [];
+    let before = "";
+    const after = await this.host.process(path, (current) => {
+      before = current;
+      const taken = new Set(readBlocks(current, path).map((b) => b.id));
+      added = items.map((item) => {
+        const id = newBlockId(taken, this.random);
+        taken.add(id);
+        return { ...item, id };
+      });
+      return this.insertAll(current, path, pdf, added, height);
+    });
+    if (after === undefined) return undefined;
+    this.remember(path, after, true);
+    const ids = added.map((a) => a.id);
+    this.historyOf(pdf).push({
+      note: path,
+      before,
+      after,
+      undo: (t) => this.removeAll(t, path, ids),
+      redo: (t) => this.insertAll(t, path, pdf, added, height),
+    });
+    return readBlocks(after, path).filter((b) => ids.includes(b.id));
   }
 
   private insertAll(text: string, note: string, pdf: string, list: readonly Annotation[], height?: (a: Annotation) => number | undefined): string {
