@@ -1,7 +1,7 @@
 // The notes of the PDFs: which note belongs to a PDF, reading and writing its blocks, undo, renames, and the
 // signal that a PDF's annotations changed. Every write reads the note's text inside vault.process, so a change
 // made meanwhile by Obsidian or by sync is kept and only the own block changes.
-import { type Annotation, type Colour, type Written, compareAnnotations, placeToSub, samePlace } from "./annotation";
+import { type Annotation, type Colour, type Written, placeToSub, samePlace, sortAnnotations } from "./annotation";
 import { type Edit, History, textAfterStep } from "./history";
 import {
   type Block,
@@ -85,7 +85,7 @@ export class PdfNotes {
         out.push(block);
       }
     }
-    return out.sort((a, b) => compareAnnotations(a, b));
+    return sortAnnotations(out);
   }
 
   noteOf(pdf: string): string | undefined {

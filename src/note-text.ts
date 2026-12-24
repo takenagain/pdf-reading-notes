@@ -1,6 +1,6 @@
 // Reads and changes the annotation blocks of a note's text. Every change is a splice: the bytes outside the
 // touched block (and the blank lines that separate it) stay as they were.
-import { type Annotation, type Colour, type Written, colourOf, compareAnnotations, subToPlace } from "./annotation";
+import { type Annotation, type Colour, type Written, colourOf, sortAnnotations, subToPlace } from "./annotation";
 import { escapeQuote, unescapeQuote } from "./quote";
 
 export interface Block extends Written {
@@ -212,20 +212,19 @@ export function findBlock(blocks: readonly Block[], target: Written): Block | un
   );
 }
 
-// The block just before and just after a new annotation, by reading order. Blocks are the ones of the same note.
+// The block just before and just after a new annotation, in reading order. Blocks are the ones of the same note.
 export function neighbours(
   blocks: readonly Block[],
   annotation: Annotation,
   height?: (a: Annotation) => number | undefined,
 ): { before?: Block; after?: Block } {
-  let before: Block | undefined;
-  let after: Block | undefined;
-  for (const block of blocks) {
-    const order = compareAnnotations(block, annotation, height);
-    if (order < 0 && (!before || compareAnnotations(before, block, height) < 0)) before = block;
-    if (order > 0 && (!after || compareAnnotations(block, after, height) < 0)) after = block;
-  }
-  return { before, after };
+  // The new annotation is last in the list, so that it comes after the blocks that have the same place in the order.
+  const order = sortAnnotations<Block | Annotation>([...blocks, annotation], height);
+  const at = order.indexOf(annotation);
+  return {
+    before: at > 0 ? (order[at - 1] as Block) : undefined,
+    after: at >= 0 && at + 1 < order.length ? (order[at + 1] as Block) : undefined,
+  };
 }
 
 // Where a new block goes: after the predecessor and the text the user wrote below it, before the next heading
