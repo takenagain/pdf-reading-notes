@@ -271,7 +271,8 @@ const USER_PARTS = [
 ];
 
 function randomUserNote(random: () => number): string {
-  const head = random() < 0.5 ? "---\nannotates: \"[[DualPath.pdf]]\"\n---\n" : "";
+  const intro = random() < 0.3 ? "text above the properties\n\n" : "";
+  const head = intro + (random() < 0.5 ? "---\nannotates: \"[[DualPath.pdf]]\"\n---\n" : "");
   const count = 1 + Math.floor(random() * 8);
   let text = head;
   for (let i = 0; i < count; i++) text += pick(random, USER_PARTS) + (random() < 0.5 ? "\n" : "");
@@ -282,7 +283,7 @@ function randomUserNote(random: () => number): string {
 
 // Text with the line breaks made equal and the blank lines removed: the words and their order must match.
 function words(text: string): string {
-  return text.replace(/\r\n/g, "\n").replace(/\n+/g, "\n").replace(/\n$/, "");
+  return text.replace(/\r\n/g, "\n").replace(/\n+/g, "\n").replace(/^\n|\n$/g, "");
 }
 
 describe("random notes with annotations between user text", () => {

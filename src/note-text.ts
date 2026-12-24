@@ -252,7 +252,8 @@ export function insertBlock(text: string, block: string, before?: Block, after?:
   return head + separator + block + eol + following + tail;
 }
 
-// Removes one block with the line break after it, and one blank line when the block stood between blank lines.
+// Removes one block with the line break after it. A blank line that stood before or after it goes too, so that
+// no double blank line is left behind.
 export function removeBlock(text: string, block: Block): string {
   const eol = eolOf(text);
   let stop = block.to;
@@ -261,7 +262,7 @@ export function removeBlock(text: string, block: Block): string {
   const head = text.slice(0, block.from);
   const tail = text.slice(stop);
   if (head.endsWith(eol + eol) && tail === "") return head.slice(0, -eol.length);
-  if (head.endsWith(eol + eol) && tail.startsWith(eol)) return head + tail.slice(eol.length);
+  if ((head === "" || head.endsWith(eol + eol)) && tail.startsWith(eol)) return head + tail.slice(eol.length);
   return head + tail;
 }
 
