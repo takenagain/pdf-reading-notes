@@ -24,9 +24,32 @@ describe("joinLines", () => {
 });
 
 describe("onOneLine", () => {
-  it("needs more than half of the shorter box in common", () => {
+  it("needs at least half of the shorter box in common", () => {
     expect(onOneLine(box(0, 0, 1, 10), box(0, 4, 1, 14))).toBe(true);
-    expect(onOneLine(box(0, 0, 1, 10), box(0, 5, 1, 15))).toBe(false);
+    expect(onOneLine(box(0, 0, 1, 10), box(0, 5, 1, 15))).toBe(true);
+    expect(onOneLine(box(0, 0, 1, 10), box(0, 6, 1, 16))).toBe(false);
+  });
+
+  it("takes a lower piece that overlaps exactly half of its height for the same line", () => {
+    // A piece 6 high that starts 7 below the top of a 10 high one: 3 of its 6 are shared.
+    expect(onOneLine(box(0, 0, 10, 10), box(10, 7, 20, 13))).toBe(true);
+  });
+
+  it("keeps a superscript on the line it stands on", () => {
+    expect(onOneLine(box(0, 0, 10, 10), box(10, -3, 14, 6))).toBe(true);
+  });
+
+  it("keeps small capitals on the line of the capitals at several zooms", () => {
+    for (const zoom of [0.25, 0.4, 0.5, 0.75, 1, 1.5, 2]) {
+      const capital = box(0, 0, 9 * zoom, 10 * zoom);
+      const small = box(3 * zoom, 3 * zoom, 14 * zoom, 10 * zoom);
+      expect(onOneLine(capital, small), `zoom ${zoom}`).toBe(true);
+    }
+  });
+
+  it("keeps two real lines set close apart", () => {
+    expect(onOneLine(box(0, 0, 100, 10), box(0, 9, 100, 19))).toBe(false);
+    expect(onOneLine(box(0, 0, 100, 10), box(0, 12, 100, 22))).toBe(false);
   });
 });
 

@@ -11,8 +11,28 @@ describe("quoteFromLines", () => {
     expect(quoteFromLines(["the genera-", "tion of text"])).toBe("the generation of text");
   });
 
-  it("keeps the hyphen when the next line starts with a capital", () => {
-    expect(quoteFromLines(["state-", "The model"])).toBe("state- The model");
+  it("joins without a blank when the next line starts with a capital, and keeps the hyphen", () => {
+    expect(quoteFromLines(["state-", "The model"])).toBe("state-The model");
+    expect(quoteFromLines(["the COVID-", "19 data"])).toBe("the COVID-19 data");
+    expect(quoteFromLines(["the Hybrid-", "Former model"])).toBe("the Hybrid-Former model");
+  });
+
+  it("keeps the blank of a dash that stands alone at the line end", () => {
+    expect(quoteFromLines(["from 3 -", "to 5"])).toBe("from 3 - to 5");
+    expect(quoteFromLines(["from 3 -", "To 5"])).toBe("from 3 - To 5");
+  });
+
+  it("takes the blank out before , . ; : ) ] when a blank or the end follows, and after ( and [", () => {
+    expect(quoteFromLines(["InfMem , a"])).toBe("InfMem, a");
+    expect(quoteFromLines(["see the model ."])).toBe("see the model.");
+    expect(quoteFromLines(["f ( x ) ; g"])).toBe("f (x); g");
+    expect(quoteFromLines(["[ 1 ] and [ 2 ]"])).toBe("[1] and [2]");
+    expect(quoteFromLines(["the ratio : 2"])).toBe("the ratio: 2");
+  });
+
+  it("keeps the blank before a mark that a letter follows, as in .NET", () => {
+    expect(quoteFromLines(["written in .NET"])).toBe("written in .NET");
+    expect(quoteFromLines(["the file.txt"])).toBe("the file.txt");
   });
 
   it("keeps the hyphen when the page has the same word with a hyphen inside a line", () => {
@@ -70,6 +90,16 @@ describe("escapeQuote and unescapeQuote", () => {
     expect(escapeQuote("x == y")).toBe("x \\=\\= y");
     expect(escapeQuote("~~gone~~")).toBe("\\~\\~gone\\~\\~");
     expect(escapeQuote("end ^")).toBe("end \\^");
+  });
+
+  it("escapes a quote that starts like a link definition, and a plus that starts a list item", () => {
+    expect(escapeQuote("[x]: /url")).toBe("\\[x]: /url");
+    expect(escapeQuote("+")).toBe("\\+");
+    expect(escapeQuote("+\tx")).toBe("\\+\tx");
+    expect(escapeQuote("+ x")).toBe("\\+ x");
+    expect(escapeQuote("a +")).toBe("a +");
+    expect(escapeQuote("a [x]: /url")).toBe("a [x]: /url");
+    expect(unescapeQuote(escapeQuote("[x]: /url"))).toBe("[x]: /url");
   });
 
   it("escapes underscores only at the edge of a word", () => {

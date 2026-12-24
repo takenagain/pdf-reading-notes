@@ -6,11 +6,12 @@ export interface Box {
   bottom: number;
 }
 
-// Two boxes are on one text line when they share more than half of the shorter one's height.
+// Two boxes are on one text line when they share at least half of the shorter one's height. A piece of another
+// size on the line (small capitals, a superscript) can share exactly half, which "more than half" split apart.
 export function onOneLine(a: Box, b: Box): boolean {
   const shared = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
   const shorter = Math.min(a.bottom - a.top, b.bottom - b.top);
-  return shorter > 0 && shared > shorter / 2;
+  return shorter > 0 && shared >= shorter / 2;
 }
 
 export function union(a: Box, b: Box): Box {
