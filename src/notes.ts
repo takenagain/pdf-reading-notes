@@ -107,7 +107,9 @@ export class PdfNotes {
     const fresh: NewAnnotation[] = [];
     let changed = false;
     for (const item of items) {
-      const existing = this.of(pdf).find((w) => samePlace(w.place, item.place));
+      // A note on the page has no place of its own on the page, so a second one is a second note.
+      const onPage = item.place.selection !== undefined || item.place.rect !== undefined;
+      const existing = onPage ? this.of(pdf).find((w) => samePlace(w.place, item.place)) : undefined;
       if (!existing) {
         fresh.push(item);
         continue;

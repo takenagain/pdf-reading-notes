@@ -119,6 +119,16 @@ describe("adding annotations", () => {
     expect(again.colour).toBe("red");
   });
 
+  it("keeps two notes on the same page apart: only a selection or an area is recoloured, not a note on the page", async () => {
+    const { notes } = setup({ [NOTE]: "---\nannotates: \"[[DualPath.pdf]]\"\n---\n" });
+    await notes.load(PDF);
+    const page = (colour: Annotation["colour"]): Omit<Annotation, "id"> => ({ colour, place: { page: 2 }, quote: "", comment: "" });
+    await notes.add(PDF, [page("yellow")]);
+    const second = await notes.add(PDF, [page("green")]);
+    expect(second).toHaveLength(1);
+    expect(notes.of(PDF).filter((w) => w.place.page === 2 && !w.place.selection)).toHaveLength(2);
+  });
+
   it("writes a whole selection over several pages as one change, undone at once", async () => {
     const { vault, notes } = setup();
     await notes.add(PDF, [item(1, 1), item(2, 1)]);
