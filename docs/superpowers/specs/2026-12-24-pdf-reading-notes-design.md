@@ -197,8 +197,8 @@ Nothing is written that was not understood.
 | `src/text-lines.ts` | Lines of the text pieces of a selection, for the quote | no |
 | `src/history.ts` | Undo and redo | no |
 | `src/notes.ts` | Which note belongs to a PDF, reading and writing (`vault.process` only), following renames, signal "changed" | yes |
-| `src/host.ts` | The vault as the notes see it: reading, writing, files and their paths | yes |
-| `src/signal.ts` | A small list of listeners, for "changed" and "tapped" | no |
+| `src/host.ts` | The notes' view of the vault: reads a file's text, writes it only through `vault.process` | yes |
+| `src/signal.ts` | A list of listeners for one kind of event (the notes' "changed", a tap on a highlight) | no |
 | `src/queue.ts` | Runs the jobs of the card one after another; a failed job is reported and the next still runs | no |
 | `src/viewer.ts` | The only file that touches the private parts of the PDF view: pages, text layer, selection, events | private |
 | `src/boxes.ts` | Rectangles: lines of pieces joined (not across a column gap), percent of a page, points inside | no |
