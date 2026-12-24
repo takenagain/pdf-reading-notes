@@ -1,0 +1,65 @@
+# PDF Reading Notes
+
+An Obsidian plugin for highlighting and commenting PDFs in the built-in PDF viewer. Each highlight, area and comment is written to a Markdown note of its own, next to the PDF's other notes. The highlight is painted back on the PDF whenever the PDF is opened.
+
+## What it does
+
+- Select text in a PDF, then click a colour in the bar that appears above the selection. The note, a link to the place, and the highlight are created in the background.
+- Select text and choose Comment to add a comment to the highlight.
+- Mark an area (a figure or a scan) with a rectangle. Use this on pages with no text layer.
+- Note on a page: a note that is not tied to any text.
+- Click a highlight to open a small card: change the colour, write or edit the comment, copy a link, open the note, or delete.
+- A side panel lists every annotation of the open PDF, grouped by page. Click a quote to jump to it; click a comment to edit it.
+- Undo and redo (Mod+z and Mod+Shift+z) for colour changes, comments, and deletes.
+- Renaming a PDF or its note in Obsidian keeps the links and the note association.
+
+Commands are available in the command palette under "PDF Reading Notes": highlight selection, comment selection, mark an area, note on this page, open the notes of this PDF, open the panel, undo, redo.
+
+## Using it on Mac and iPad
+
+Mac: works in the built-in PDF viewer in the desktop app.
+
+iPad: the plugin runs in the Obsidian app for iPad. Select text with touch, then use the bar. The notes are ordinary files in the vault. Not tested on an iPad: the touch path has not been checked on a device.
+
+On a narrow screen the card is shown as a bottom sheet above the keyboard.
+
+## Note format
+
+One PDF gets one note, placed where the user chooses. Each annotation is a callout:
+
+```markdown
+---
+annotates: "[[dualpath.pdf]]"
+---
+
+> [!pdf|green] [[dualpath.pdf#page=1&selection=67,0,67,45|Page 1]]
+> > We present DualPath, an inference system that ...
+> Comment text, if any. ^cdkm6p
+```
+
+- The callout type is `pdf`; the colour is one of yellow, green, blue, red, purple.
+- The link points to the page and the selected text (or to the area with `rect=`). Brackets and `&` in file names are handled.
+- The quote is written as a nested quote, and the comment sits below it.
+- Each annotation has a block id (`^id`), so other notes can link to it.
+- The frontmatter property `annotates` names the PDF. The panel and the highlights are read from it.
+
+Text you write yourself in the note is left alone.
+
+## Limits
+
+- Only the built-in PDF viewer of Obsidian is supported. The plugin uses internal parts of that viewer; if a future Obsidian release changes them, the plugin shows a notice and does nothing else.
+- Pages with no text layer (scans) take an area highlight, not a text highlight.
+- Highlights are painted from the stored link each time the PDF is opened; very large notes (hundreds of annotations on one PDF) add some time when the PDF opens.
+- Comments are saved after a short pause (about half a second) and again when the card closes.
+- Text selections that cross a line break are joined into a single quote with the words repaired at the break; hyphenated words are rejoined when the quote is built.
+- Two notes that both name the same PDF both show in the panel.
+
+## Development
+
+```
+npm install
+npm test
+npm run build
+```
+
+`npm run build` writes `main.js`; copy it with `manifest.json` and `styles.css` into a vault's `.obsidian/plugins/pdf-reading-notes/` folder to try the plugin.
