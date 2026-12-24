@@ -1,0 +1,54 @@
+import { describe, expect, it } from "vitest";
+import { type Change, History, textAfterStep } from "../src/history";
+
+const change = (before: string, after: string): Change => ({
+  note: "n.md",
+  before,
+  after,
+  undo: (text) => `${text}<undo>`,
+  redo: (text) => `${text}<redo>`,
+});
+
+describe("undo and redo order", () => {
+  it("undoes the last change first and redoes it again", () => {
+    const h = new History();
+    h.push(change("a", "b"));
+    h.push(change("b", "c"));
+    expect(h.takeUndo()?.after).toBe("c");
+    expect(h.takeUndo()?.after).toBe("b");
+    expect(h.takeUndo()).toBeUndefined();
+    expect(h.takeRedo()?.after).toBe("b");
+    expect(h.takeRedo()?.after).toBe("c");
+    expect(h.takeRedo()).toBeUndefined();
+  });
+
+  it("drops the redo steps when a new change is made", () => {
+    const h = new History();
+    h.push(change("a", "b"));
+    h.takeUndo();
+    h.push(change("a", "x"));
+    expect(h.takeRedo()).toBeUndefined();
+  });
+
+  it("keeps at most 100 steps", () => {
+    const h = new History();
+    for (let i = 0; i < 150; i++) h.push(change(`${i}`, `${i + 1}`));
+    let steps = 0;
+    while (h.takeUndo()) steps++;
+    expect(steps).toBe(100);
+  });
+});
+
+describe("textAfterStep", () => {
+  const c = change("old text\n", "old text\n\n> new block\n");
+
+  it("writes the stored text back byte for byte when the note is as the change left it", () => {
+    expect(textAfterStep(c, "old text\n\n> new block\n", true)).toBe("old text\n");
+    expect(textAfterStep(c, "old text\n", false)).toBe("old text\n\n> new block\n");
+  });
+
+  it("applies only the change's own edit when the note has changed since", () => {
+    expect(textAfterStep(c, "changed by sync\n\n> new block\n", true)).toBe("changed by sync\n\n> new block\n<undo>");
+    expect(textAfterStep(c, "changed by sync\n", false)).toBe("changed by sync\n<redo>");
+  });
+});
