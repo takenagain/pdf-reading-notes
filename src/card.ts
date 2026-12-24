@@ -1,7 +1,7 @@
 import { COLOURS, type Colour, type Written } from "./annotation";
 import type { Box } from "./boxes";
 import { JobQueue } from "./queue";
-import { beside } from "./place";
+import { beside, cardWidth } from "./place";
 import { isTouchScreen } from "./touch";
 
 // What the card does with the annotation it shows. comment gives back the annotation as the note holds it
@@ -59,7 +59,7 @@ export class Card {
     doc.defaultView?.visualViewport?.addEventListener("resize", this.onViewport);
     if (sheet) this.lift();
     else this.placeBeside(open.anchor, open.bounds);
-    if (open.focus) this.input?.focus();
+    if (open.focus) this.focusEnd();
   }
 
   close(): void {
@@ -138,9 +138,19 @@ export class Card {
     });
   }
 
+  // The cursor goes after the last letter of the comment, so the reader can carry on typing.
+  private focusEnd(): void {
+    const input = this.input;
+    if (!input) return;
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
+  }
+
   private placeBeside(anchor: Box, bounds: Box): void {
     const el = this.el;
     if (!el) return;
+    // The card never runs over the edge of a narrow pane: its width follows the pane.
+    el.style.width = `${cardWidth(bounds)}px`;
     const size = el.getBoundingClientRect();
     const at = beside(anchor, { width: size.width, height: size.height }, bounds);
     el.style.left = `${at.left}px`;

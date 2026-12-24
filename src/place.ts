@@ -1,5 +1,7 @@
 import type { Box } from "./boxes";
 
+const CARD_PX = 260; // the card on a desktop
+
 export const GAP = 8; // from the highlight and from the edges of the box it must stay in
 
 // Where a card of the given size goes beside a highlight: to its right, else to its left, and never out of
@@ -10,6 +12,11 @@ export function beside(anchor: Box, size: { width: number; height: number }, bou
   left = clampStart(left, size.width, bounds.left, bounds.right);
   const top = clampStart(anchor.top, size.height, bounds.top, bounds.bottom);
   return { left, top };
+}
+
+// The card is 260 px wide, and never wider than the pane with a margin of GAP on each side.
+export function cardWidth(bounds: Box): number {
+  return Math.min(CARD_PX, bounds.right - bounds.left - 2 * GAP);
 }
 
 // A start that keeps the whole size inside [from, to]; when the size does not fit, the start is at `from`.
