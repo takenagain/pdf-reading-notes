@@ -9,8 +9,8 @@ interface WidenedPart {
 }
 
 // A selection in Obsidian's numbers, widened to whole words, with the quote lines that follow it.
-// texts[i] is the text of text item i of the page; breaks[i] is true when item i starts a line, so that a word
-// does not run on from the line above. The lines are the quote's lines before the change; the letters the
+// texts[i] is the text of text item i of the page; breaks[i] is true when item i starts a line or stands apart on it,
+// so that a word does not run on from the item before. The lines are the quote's lines before the change; the letters the
 // widening adds are put on the first and the last line.
 export function widenPart(
   texts: readonly string[],

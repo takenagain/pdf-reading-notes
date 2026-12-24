@@ -39,6 +39,8 @@ function keepsHyphen(previous: string, line: string, words: ReadonlySet<string>)
 // A hyphen at a line end that belongs to a word: a letter or a digit stands before it. A dash with a blank before it
 // is a dash of its own.
 const WORD_HYPHEN = /[\p{L}\p{N}]-$/u;
+// A long dash right after a letter ("plan–" "act") goes on without a blank too, and stays.
+const WORD_DASH = /[\p{L}\p{N}][–—]$/u;
 
 // Lines of one quote. A word hyphenated at a line end is joined to the next line without a blank: a small letter
 // drops the hyphen unless keepsHyphen says it stays; a capital or a digit keeps it ("COVID-" "19" is "COVID-19").
@@ -53,7 +55,7 @@ export function quoteFromLines(lines: readonly string[], words: ReadonlySet<stri
       out = line;
     } else if (WORD_HYPHEN.test(previous) && /^\p{Ll}/u.test(line)) {
       out = keepsHyphen(previous, line, words) ? out + line : out.slice(0, -1) + line;
-    } else if (WORD_HYPHEN.test(previous) && /^[\p{Lu}\p{N}]/u.test(line)) {
+    } else if ((WORD_HYPHEN.test(previous) && /^[\p{Lu}\p{N}]/u.test(line)) || (WORD_DASH.test(previous) && /^[\p{L}\p{N}]/u.test(line))) {
       out += line;
     } else {
       out = `${out} ${line}`;

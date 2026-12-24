@@ -132,9 +132,9 @@ export class PdfNotes {
       let since = Date.now();
       for (const path of named.keys()) {
         await this.queued(path, async () => {
-          const text = await this.host.read(path);
-          if (text === undefined) this.notes.delete(path);
-          else this.remember(path, text);
+          const { note, text } = await this.readNote(path);
+          if (text === undefined) this.notes.delete(note);
+          else this.remember(note, text);
         });
         if (Date.now() - since > YIELD_MS) {
           await new Promise((done) => setTimeout(done, 0));
@@ -156,19 +156,27 @@ export class PdfNotes {
   private async readNotesOf(pdf: string): Promise<void> {
     for (const path of this.candidates(pdf)) {
       await this.queued(path, async () => {
-        let text: string | undefined;
+        let found: { note: string; text: string | undefined };
         try {
-          text = await this.host.read(path);
+          found = await this.readNote(path);
         } catch (error) {
           // The index can still list a note at the path it had before the plugin moved it: its state went along
           // with the move, so the path is not read.
           if (this.moves.has(path)) return;
           throw error;
         }
-        if (text === undefined) this.notes.delete(path);
-        else this.remember(path, text);
+        if (found.text === undefined) this.notes.delete(found.note);
+        else this.remember(found.note, found.text);
       });
     }
+  }
+
+  // The text of a note, with the path it has when the reading is done: it may be renamed meanwhile, and its text
+  // must not be kept under the path it left.
+  private async readNote(path: string): Promise<{ note: string; text: string | undefined }> {
+    const before = this.moves.get(path);
+    const text = await this.host.read(path);
+    return { note: this.moves.get(path) === before ? path : this.currentPath(path), text };
   }
 
   private ready(pdf: string): Promise<void> {
@@ -290,9 +298,9 @@ export class PdfNotes {
 
   // A note was changed from outside (by sync, by hand, or by Obsidian), or its property was read again by the
   // metadata cache. Emits once per PDF that it affects.
-  refresh(path: string): Promise<void> {
-    return this.queued(path, async () => {
-      const text = await this.host.read(path);
+  refresh(changed: string): Promise<void> {
+    return this.queued(changed, async () => {
+      const { note: path, text } = await this.readNote(changed);
       if (text === undefined) {
         this.forget(path);
         return;
@@ -338,6 +346,9 @@ export class PdfNotes {
       this.loads.delete(from);
       this.loads.set(to, job);
     }
+    // A change asked for under the old name comes before one asked for under the new name.
+    const waiting = this.queues.get(from);
+    if (waiting) this.queues.set(to, Promise.allSettled([waiting, this.queues.get(to)]));
     this.oldPaths.set(to, [...(this.oldPaths.get(from) ?? []), from]);
     this.oldPaths.delete(from);
     const history = this.histories.get(from);
@@ -575,9 +586,12 @@ export class PdfNotes {
 
   // Adds the annotations to the note of the PDF, or to a new one when there is none or it was deleted meanwhile.
   private async insertNew(pdf: string, items: NewAnnotation[], height?: (a: Annotation) => number | undefined): Promise<Written[]> {
+    // A note at the default place that came after the start (by sync, or made by hand) may not be read yet.
+    if (this.noteOf(pdf) === undefined && this.host.exists(this.defaultNote(pdf))) await this.readNotesOf(pdf);
     let path = this.noteOf(pdf) ?? (await this.createNote(pdf));
     for (let attempt = 0; attempt < 2; attempt++) {
-      const written = await this.queued(path, () => this.insertInto(pdf, path, items, height));
+      // The note may be renamed while the change waits for its turn.
+      const written = await this.queued(path, () => this.insertInto(pdf, this.currentPath(path), items, height));
       if (written) return written;
       this.forget(path);
       path = await this.createNote(pdf);

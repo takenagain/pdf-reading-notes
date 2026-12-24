@@ -762,3 +762,53 @@ describe("loading the notes of many PDFs", () => {
     expect(notes.of(third)).toEqual([]);
   });
 });
+
+describe("a note that is renamed, made elsewhere, or edited while a change waits", () => {
+  const text = `---\nannotates: "[[DualPath.pdf]]"\n---\n\n> [!pdf|red] [[DualPath.pdf#page=1&selection=0,0,0,4|Page 1]]\n> > alpha\n\n^aaaaaa\n`;
+  const notePaths = (vault: FakeVault) => [...vault.files.keys()].filter((p) => p.endsWith(".md"));
+
+  it("puts a highlight into the note under its new name, not into a second note", async () => {
+    const { notes, vault } = setup({ [NOTE]: text });
+    await notes.load(PDF);
+    const refreshing = notes.refresh(NOTE);
+    const adding = notes.add(PDF, [item(2, 1)]);
+    for (let k = 0; k < 2; k++) await new Promise((done) => setImmediate(done));
+    await vault.move(NOTE, "library/papers/moved.md");
+    notes.noteMoved(NOTE, "library/papers/moved.md");
+    await Promise.all([refreshing, adding]);
+    expect(notePaths(vault)).toEqual(["library/papers/moved.md"]);
+    expect(vault.files.get("library/papers/moved.md")).toContain("a quote");
+  });
+
+  it("uses a note at the default place that came after the start and was not read yet", async () => {
+    const { notes, vault } = setup();
+    await notes.load(PDF);
+    vault.add(NOTE, text);
+    await notes.add(PDF, [item(2, 1)]);
+    expect(notePaths(vault)).toEqual([NOTE]);
+    expect(notes.of(PDF).map((w) => w.quote)).toEqual(["alpha", "a quote"]);
+  });
+
+  it("lets an undo of the renamed PDF wait for a highlight asked for before the rename", async () => {
+    const { notes, vault } = setup({ [NOTE]: text });
+    await notes.load(PDF);
+    const renamed = "library/papers/Renamed.pdf";
+    const adding = notes.add(PDF, [item(2, 1)]);
+    vault.renamePdf(PDF, renamed);
+    const moving = notes.pdfMoved(PDF, renamed);
+    const undone = await notes.undo(renamed);
+    await Promise.all([adding, moving]);
+    expect(undone).toBe(true);
+    expect(notes.of(renamed).map((w) => w.quote)).toEqual(["alpha"]);
+  });
+
+  it("still changes an annotation whose id line was separated from it by hand", async () => {
+    const { notes, vault } = setup({ [NOTE]: text });
+    const [target] = await notes.load(PDF);
+    vault.add(NOTE, text.replace("\n^aaaaaa", "\na line of mine\n\n^aaaaaa"));
+    await notes.refresh(NOTE);
+    expect(await notes.recolour(PDF, target, "blue")).toBe(true);
+    expect(vault.files.get(NOTE)).toContain("[!pdf|blue]");
+    expect(vault.files.get(NOTE)).toContain("a line of mine");
+  });
+});

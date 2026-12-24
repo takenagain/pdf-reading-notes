@@ -3,13 +3,13 @@ import { type Annotation, type Colour, type Place, type Written, placeToSub, sam
 import { markAreas } from "./area";
 import { SelectionBar, type Pick } from "./bar";
 import { Card } from "./card";
-import { type Box, onOneLine } from "./boxes";
+import type { Box } from "./boxes";
 import { VaultHost } from "./host";
 import { type NewAnnotation, PdfNotes } from "./notes";
 import { PANEL_VIEW, PanelView, type PanelHost } from "./panel";
 import { Painter, type Tap } from "./paint";
 import { pageWords, quoteFromLines } from "./quote";
-import { textLines } from "./text-lines";
+import { jointOf, textLines } from "./text-lines";
 import { isTouchScreen } from "./touch";
 import { type PdfPage, type PdfViewer, type SelectedPart, viewerOf } from "./viewer";
 import { widenPart } from "./widen";
@@ -29,14 +29,20 @@ interface Session {
 
 // The annotation is no longer in its note. The text the reader typed for it is given back in the notice.
 class Gone extends Error {
-  constructor(readonly typed = "") {
+  constructor(
+    readonly typed = "",
+    readonly target?: Written,
+  ) {
     super("The annotation is gone from its note.");
   }
 }
 
 // The vault refused to write the comment. The text the reader typed is given back in the notice.
 class Unsaved extends Error {
-  constructor(readonly typed: string) {
+  constructor(
+    readonly typed: string,
+    readonly target: Written,
+  ) {
     super("The comment could not be written.");
   }
 }
@@ -61,7 +67,8 @@ export default class PdfReadingNotes extends Plugin {
   private flashWanted: { pdf: string; target: Written } | undefined;
   private warnedNoViewer = false;
   private failure: Notice | undefined; // the notice of the last failed change: a new one replaces it
-  private unsaved = ""; // a comment the vault refused: it stays in the notice of the next failure too
+  // The comments the vault refused, by annotation: they stay in the notice of the next failure too.
+  private readonly unsaved = new Map<string, string>();
   private deletion: Deletion | undefined;
 
   async onload(): Promise<void> {
@@ -386,10 +393,10 @@ export default class PdfReadingNotes extends Plugin {
     try {
       saved = await this.notes.comment(pdf, this.fresh(pdf, target), text);
     } catch {
-      throw new Unsaved(text);
+      throw new Unsaved(text, target);
     }
-    if (!saved) throw new Gone(text);
-    this.unsaved = "";
+    if (!saved) throw new Gone(text, target);
+    this.unsaved.delete(keyOf(target));
     return this.fresh(pdf, target);
   }
 
@@ -563,7 +570,7 @@ export default class PdfReadingNotes extends Plugin {
   // replaces the notice of the last one, so a card whose jobs all fail shows one notice, not three.
   private failed(error: unknown): void {
     if (error instanceof Gone || error instanceof Unsaved) {
-      if (error.typed.trim() !== "") this.unsaved = error.typed;
+      if (error.target && error.typed.trim() !== "") this.unsaved.set(keyOf(error.target), error.typed);
       const head = error instanceof Gone ? "This annotation is gone from its note." : "The change could not be saved.";
       this.showFailure(`${head}${this.givenBack()}`, 20000);
       return;
@@ -578,10 +585,11 @@ export default class PdfReadingNotes extends Plugin {
     this.failure = new Notice(message, ms);
   }
 
-  // The comment the vault refused, in the words of the notice.
+  // The comments the vault refused, in the words of the notice.
   private givenBack(): string {
-    if (this.unsaved.trim() === "") return "";
-    return ` The comment was not saved. Your text: "${this.unsaved.slice(0, 400)}"`;
+    const texts = [...this.unsaved.values()].map((text) => `"${text.slice(0, 400)}"`);
+    if (texts.length === 0) return "";
+    return texts.length === 1 ? ` The comment was not saved. Your text: ${texts[0]}` : ` These comments were not saved. Your texts: ${texts.join(" and ")}`;
   }
 
   private noticeNoViewer(): void {
@@ -597,6 +605,11 @@ export default class PdfReadingNotes extends Plugin {
 
 function pathOf(session: Session): string | undefined {
   return session.view.file?.path;
+}
+
+// What tells one annotation from another while its comment waits to be saved.
+function keyOf(target: Written): string {
+  return target.id !== "" ? target.id : `${target.note}:${target.line}`;
 }
 
 function isWritten(annotation: Annotation): annotation is Written {
@@ -619,7 +632,7 @@ function itemsOf(parts: SelectedPart[], colour: Colour): NewAnnotation[] {
 }
 
 // The text of each item of a page, by item index (the selection numbers point into it), and whether an item
-// starts a new line: a word does not run on across a line break.
+// starts a new word: a word does not run on across a line break or from one cell of a table to the next.
 function itemTexts(page: PdfPage): { texts: string[]; breaks: boolean[] } {
   const texts: string[] = [];
   const breaks: boolean[] = [];
@@ -627,7 +640,7 @@ function itemTexts(page: PdfPage): { texts: string[]; breaks: boolean[] } {
   for (const item of page.items()) {
     const box = item.el.getBoundingClientRect();
     texts[item.index] = item.el.textContent ?? "";
-    breaks[item.index] = previous !== undefined && !onOneLine(previous, box);
+    breaks[item.index] = previous !== undefined && jointOf(previous, box) !== "word";
     previous = box;
   }
   return { texts: Array.from(texts, (text) => text ?? ""), breaks: Array.from(breaks, (b) => b === true) };

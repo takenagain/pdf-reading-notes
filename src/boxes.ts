@@ -40,7 +40,7 @@ export function joinLines(boxes: readonly Box[]): Box[] {
 const JOIN_GAP_LINES = 1.5; // the largest gap between two pieces of one line, in line heights
 
 // The blank between two boxes side by side; zero when they touch or overlap.
-function gapOf(a: Box, b: Box): number {
+export function gapOf(a: Box, b: Box): number {
   return Math.max(0, Math.max(a.left, b.left) - Math.min(a.right, b.right));
 }
 

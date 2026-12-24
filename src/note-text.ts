@@ -1,6 +1,6 @@
 // Reads and changes the annotation blocks of a note's text. Every change is a splice: the bytes outside the
 // touched block (and the blank lines that separate it) stay as they were.
-import { type Annotation, type Colour, type Written, colourOf, sortAnnotations, subToPlace } from "./annotation";
+import { type Annotation, type Colour, type Written, colourOf, samePlace, sortAnnotations, subToPlace } from "./annotation";
 import { escapeQuote, unescapeQuote } from "./quote";
 
 export interface Block extends Written {
@@ -262,7 +262,11 @@ export function newBlockId(taken: ReadonlySet<string>, random: () => number = Ma
 // The block with the id of the target. Without an id, the block that starts at the same place, or
 // with the same title line and quote.
 export function findBlock(blocks: readonly Block[], target: Written): Block | undefined {
-  if (target.id !== "") return blocks.find((b) => b.id === target.id);
+  if (target.id !== "") {
+    const same = (b: Block) => b.id === "" && samePlace(b.place, target.place) && b.quote === target.quote;
+    // Text written by hand between the callout and its id line takes the id away from it.
+    return blocks.find((b) => b.id === target.id) ?? blocks.find(same);
+  }
   return (
     blocks.find((b) => b.id === "" && b.from === target.from) ??
     blocks.find((b) => b.id === "" && b.line === target.line && b.quote === target.quote)

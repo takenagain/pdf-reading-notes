@@ -14,6 +14,7 @@ describe("quoteFromLines", () => {
   it("joins without a blank when the next line starts with a capital, and keeps the hyphen", () => {
     expect(quoteFromLines(["state-", "The model"])).toBe("state-The model");
     expect(quoteFromLines(["the COVID-", "19 data"])).toBe("the COVID-19 data");
+    expect(quoteFromLines(["a plan–", "act loop", "with a dash –", "here"])).toBe("a plan–act loop with a dash – here");
     expect(quoteFromLines(["the Hybrid-", "Former model"])).toBe("the Hybrid-Former model");
   });
 
