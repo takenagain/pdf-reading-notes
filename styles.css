@@ -21,7 +21,8 @@
 .prn-under { position: absolute; height: 2px; background: rgb(var(--prn-colour)); }
 /* The speech bubble of a comment: in the margin of the page, beside the end of the highlight, so it covers no text. Its
    size and place are set by the script. The bubble counts as a tap within a larger square (paint.ts). */
-.prn-dot { position: absolute; color: rgb(var(--prn-colour)); line-height: 0; }
+/* The layer lets clicks and text selection through, but a bubble must take the hover for its tooltip: the text layer lies above it otherwise. */
+.prn-dot { position: absolute; z-index: 2; pointer-events: auto; color: rgb(var(--prn-colour)); line-height: 0; }
 .prn-dot svg { width: 100%; height: 100%; fill: rgb(var(--prn-colour)); stroke: rgb(var(--prn-colour)); }
 
 /* A page with a dark theme is inverted by Obsidian: multiply would vanish, and screen lights the bright colours so far that
