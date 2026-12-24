@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { colourOf, compareAnnotations, placeToSub, sameAnnotation, samePlace, subToPlace, type Annotation } from "../src/annotation";
+import { colourOf, placeToSub, sameAnnotation, samePlace, sortAnnotations, subToPlace, type Annotation } from "../src/annotation";
 import { rng } from "./random";
 
 const at = (place: Annotation["place"], id = "a"): Annotation => ({ id, colour: "yellow", place, quote: "", comment: "" });
@@ -51,38 +51,94 @@ describe("colour word", () => {
 
 describe("reading order", () => {
   it("orders by page first", () => {
-    expect(compareAnnotations(at({ page: 2, selection: [0, 0, 0, 1] }), at({ page: 3, selection: [0, 0, 0, 1] }))).toBeLessThan(0);
+    const later = at({ page: 3, selection: [0, 0, 0, 1] }, "later");
+    const earlier = at({ page: 2, selection: [0, 0, 0, 1] }, "earlier");
+    expect(sortAnnotations([later, earlier]).map((a) => a.id)).toEqual(["earlier", "later"]);
   });
 
   it("orders text by item index and then by offset", () => {
-    const a = at({ page: 1, selection: [5, 3, 5, 9] });
-    const b = at({ page: 1, selection: [5, 7, 5, 9] });
-    const c = at({ page: 1, selection: [6, 0, 6, 1] });
-    expect(compareAnnotations(a, b)).toBeLessThan(0);
-    expect(compareAnnotations(b, c)).toBeLessThan(0);
+    const a = at({ page: 1, selection: [5, 3, 5, 9] }, "a");
+    const b = at({ page: 1, selection: [5, 7, 5, 9] }, "b");
+    const c = at({ page: 1, selection: [6, 0, 6, 1] }, "c");
+    expect(sortAnnotations([c, b, a]).map((x) => x.id)).toEqual(["a", "b", "c"]);
   });
 
   it("puts text before areas and areas before notes on the page when there are no heights", () => {
-    const text = at({ page: 1, selection: [1, 0, 1, 1] });
-    const area = at({ page: 1, rect: [0, 0, 10, 10] });
-    const note = at({ page: 1 });
-    expect(compareAnnotations(text, area)).toBeLessThan(0);
-    expect(compareAnnotations(area, note)).toBeLessThan(0);
+    const text = at({ page: 1, selection: [1, 0, 1, 1] }, "text");
+    const area = at({ page: 1, rect: [0, 0, 10, 10] }, "area");
+    const note = at({ page: 1 }, "note");
+    expect(sortAnnotations([note, area, text]).map((x) => x.id)).toEqual(["text", "area", "note"]);
   });
 
   it("puts a higher area first", () => {
-    const high = at({ page: 1, rect: [0, 500, 10, 600] });
-    const low = at({ page: 1, rect: [0, 100, 10, 200] });
-    expect(compareAnnotations(high, low)).toBeLessThan(0);
+    const high = at({ page: 1, rect: [0, 500, 10, 600] }, "high");
+    const low = at({ page: 1, rect: [0, 100, 10, 200] }, "low");
+    expect(sortAnnotations([low, high]).map((x) => x.id)).toEqual(["high", "low"]);
   });
 
-  it("uses the heights on the page to put text and areas in order", () => {
-    const text = at({ page: 1, selection: [40, 0, 40, 1] });
-    const area = at({ page: 1, rect: [0, 0, 10, 10] });
+  it("puts an area after the text that starts above it, and before a text that starts lower", () => {
+    const text = at({ page: 1, selection: [40, 0, 40, 1] }, "text");
+    const area = at({ page: 1, rect: [0, 0, 10, 10] }, "area");
     const heights = new Map([[text, 100], [area, 300]]);
     const height = (a: Annotation) => heights.get(a);
-    expect(compareAnnotations(text, area, height)).toBeLessThan(0);
-    expect(compareAnnotations(area, text, height)).toBeGreaterThan(0);
+    expect(sortAnnotations([area, text], height).map((x) => x.id)).toEqual(["text", "area"]);
+    const lower = at({ page: 1, selection: [50, 0, 50, 1] }, "lower");
+    heights.set(lower, 400);
+    expect(sortAnnotations([lower, area, text], height).map((x) => x.id)).toEqual(["text", "area", "lower"]);
+  });
+
+  it("has no cycle when text is by index and areas by height", () => {
+    // The first text lies lower than the area, the second higher: the area goes before the first text.
+    const first = at({ page: 1, selection: [1, 0, 1, 1] }, "first");
+    const second = at({ page: 1, selection: [2, 0, 2, 1] }, "second");
+    const area = at({ page: 1, rect: [0, 0, 10, 10] }, "area");
+    const heights = new Map<Annotation, number>([[first, 500], [second, 100], [area, 300]]);
+    expect(sortAnnotations([second, area, first], (a) => heights.get(a)).map((x) => x.id)).toEqual(["area", "first", "second"]);
+  });
+
+  it("gives the same order for any set and any order of the list", () => {
+    const random = rng(11);
+    for (let round = 0; round < 300; round++) {
+      const list: Annotation[] = [];
+      const heights = new Map<Annotation, number>();
+      const n = 1 + Math.floor(random() * 9);
+      for (let i = 0; i < n; i++) {
+        const page = 1 + Math.floor(random() * 2);
+        const kind = random();
+        const place: Annotation["place"] =
+          kind < 0.5
+            ? { page, selection: [Math.floor(random() * 6), Math.floor(random() * 3), Math.floor(random() * 6), 4] }
+            : kind < 0.8
+              ? { page, rect: [0, Math.floor(random() * 900), 10, 900 + Math.floor(random() * 90)] }
+              : { page };
+        const a = at(place, `id${i}`);
+        a.quote = `q${i}`;
+        list.push(a);
+        if (random() < 0.85) heights.set(a, Math.round(random() * 1000) + i / 100);
+      }
+      const height = (a: Annotation) => heights.get(a);
+      const once = sortAnnotations(list, height).map((a) => a.quote);
+      for (let shuffle = 0; shuffle < 5; shuffle++) {
+        const copy = [...list].sort(() => random() - 0.5);
+        expect(sortAnnotations(copy, height).map((a) => a.quote)).toEqual(once);
+      }
+      // Each area with a height sits after the texts before its first lower text, and before that text.
+      const seq = sortAnnotations(list, height);
+      for (const area of list.filter((a) => a.place.rect && heights.has(a))) {
+        const texts = sortAnnotations(
+          list.filter((a) => a.place.selection && a.place.page === area.place.page),
+          height,
+        );
+        const lower = texts.findIndex((t) => heights.has(t) && (heights.get(t) ?? 0) > (heights.get(area) ?? 0));
+        const at = seq.indexOf(area);
+        if (lower >= 0) {
+          expect(seq.indexOf(texts[lower])).toBeGreaterThan(at);
+          if (lower > 0) expect(seq.indexOf(texts[lower - 1])).toBeLessThan(at);
+        } else if (texts.length > 0) {
+          expect(seq.indexOf(texts[texts.length - 1])).toBeLessThan(at);
+        }
+      }
+    }
   });
 });
 

@@ -93,9 +93,31 @@ describe("tolerance to hand edits", () => {
     expect(b.id).toBe("xyz");
   });
 
-  it("reads an id written as the last line of the callout", () => {
+  it("reads an id written as the last line of the callout, directly after the quote", () => {
+    const [b] = readBlocks("> [!pdf|green] [[a.pdf#page=1]]\n> > quote\n> ^xyz\n", NOTE);
+    expect(b).toMatchObject({ id: "xyz", quote: "quote", comment: "" });
+  });
+
+  it("does not read a last line ^word of a comment as an id", () => {
     const [b] = readBlocks("> [!pdf|green] [[a.pdf#page=1]]\n> text\n> ^xyz\n", NOTE);
-    expect(b).toMatchObject({ id: "xyz", comment: "text" });
+    expect(b).toMatchObject({ id: "", comment: "text\n^xyz" });
+    const [c] = readBlocks("> [!pdf|green] [[a.pdf#page=1]]\n> > quote\n>\n> ^xyz\n", NOTE);
+    expect(c).toMatchObject({ id: "", quote: "quote", comment: "^xyz" });
+  });
+
+  it("reads a comment that ends in a line ^word the way it was written", () => {
+    for (const quote of ["", "a quote"]) {
+      for (const comment of ["^word", "first\n^word", "> quoted\n^word", "x\n\n^abc"]) {
+        const text = renderBlock({ id: "", colour: "green", place: { page: 2 }, quote, comment }, "[[a.pdf#page=2]]");
+        const [b] = readBlocks(text + "\n", NOTE);
+        expect(b, `${quote}|${comment}`).toMatchObject({ id: "", quote, comment });
+      }
+    }
+    // A block that has a real id keeps it, and its comment reads back as written.
+    const kept = "> [!pdf|green] [[a.pdf#page=1]]\n> > q\n\n^k1\n";
+    const [before] = readBlocks(kept, NOTE);
+    const [after] = readBlocks(rewriteBlock(kept, before, { comment: "x\n^word" }), NOTE);
+    expect(after).toMatchObject({ id: "k1", comment: "x\n^word" });
   });
 
   it("reads several quote lines as one quote, and extra blank lines after it", () => {
@@ -409,6 +431,16 @@ describe("placing a new block", () => {
   });
 });
 
+describe("changing one block by what the text holds", () => {
+  it("takes the offsets of the callout in the text, not those the caller passes", () => {
+    const text = "intro\n\n> [!pdf|yellow] [[a.pdf#page=1]]\n> > quote\n\n^abc123\n\nafter\n";
+    const [b] = readBlocks(text, NOTE);
+    const right = rewriteBlock(text, b, { comment: "new" });
+    expect(rewriteBlock(text, { ...b, from: 0, to: 5 }, { comment: "new" })).toBe(right);
+    expect(rewriteBlock(text, { ...b, from: 2, to: text.length }, { comment: "new" })).toBe(right);
+  });
+});
+
 describe("changing one block", () => {
   const text = "> [!pdf|yellow] [[a.pdf#page=1&selection=1,0,1,4|Page 1]]\n> > quote here\n>\n> old comment\n\n^abc123\n\nafter\n";
   const [b] = readBlocks(text, NOTE);
@@ -446,6 +478,16 @@ describe("link parts", () => {
   it("splits a link into file and subpath", () => {
     expect(linkParts("[[a.pdf#page=2&rect=1,2,3,4|x]]")).toEqual({ target: "a.pdf", sub: "page=2&rect=1,2,3,4" });
     expect(linkParts("text only")).toBeUndefined();
+  });
+
+  it("reads a Markdown link whose file name has balanced parentheses", () => {
+    expect(linkParts("[Page 1](Smith%20(2020).pdf#page=1&selection=0,0,0,4)")).toEqual({
+      target: "Smith (2020).pdf",
+      sub: "page=1&selection=0,0,0,4",
+    });
+    expect(linkParts("[Page 2](<Smith (2020).pdf#page=2>)")).toEqual({ target: "Smith (2020).pdf", sub: "page=2" });
+    const [b] = readBlocks("> [!pdf|blue] [Page 1](Smith%20(2020).pdf#page=1&selection=0,0,0,4)\n> > q\n", NOTE);
+    expect(b).toMatchObject({ quote: "q", place: { page: 1, selection: [0, 0, 0, 4] }, target: "Smith (2020).pdf" });
   });
 });
 

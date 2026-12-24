@@ -64,11 +64,15 @@ annotates: "[[DualPath.pdf]]"
   Neither of the two: a note on the page.
 - `^id` after the callout is Obsidian's block id: other notes can link to and embed a single annotation. The plugin uses
   it to know which annotation it changes. If the user deletes it, the annotation is still shown, and gets a new id at
-  its next change.
+  its next change. An id written inside the callout is read only as the last line, right after the quote with no
+  comment between them; a comment whose last line is `^word` stays a comment.
 - Links are written with `app.fileManager.generateMarkdownLink`, so they follow the user's link settings, and Obsidian
-  rewrites them when the PDF is renamed. The reader accepts wiki links and Markdown links.
-- Quoted text is escaped only where Markdown would change it (a `#` or `-` at the start of the line, `[[`, `*`, `_` at
-  the edge of a word, `$`, `%%`, `<`, backticks, `==`, `~~`, ` ^` at the end). The panel shows it unescaped.
+  rewrites them when the PDF is renamed. The reader accepts wiki links and Markdown links, also with balanced
+  parentheses in the file name and with `<...>` around the destination.
+- Quoted text is escaped only where Markdown would change it: a `#`, `-`, `+` or `>` at the start, a numbered list
+  marker, `[[`, `[^`, `![`, `[!` at the start, a link `[text](`, `*`, `_` at the edge of a word, `$`, `%%`, `<`,
+  backticks, `==`, `~~`, `&` that would start an entity, and a `^` that would end the quote as a block id. The panel
+  shows it unescaped. The escaping was checked against the CommonMark reference parser on 20,000 random quotes.
 
 ### Which note belongs to a PDF
 
@@ -81,12 +85,21 @@ If there is no such note but a note at the default place holds callouts that lin
 its properties were damaged by hand. A note at the default place without any sign of belonging to the PDF is the user's
 own: the plugin leaves it alone and takes the next free name (`DualPath notes 2.md`).
 
-When the PDF is renamed or moved in Obsidian and its note is at the default place, the note is renamed or moved along.
+When the PDF is renamed or moved in Obsidian and its note is at the default place, the note is renamed or moved along,
+again on a second rename or move. Obsidian's metadata cache comes after the file: right after a rename it has no entry
+for the note, or a name that no longer resolves. Then the PDFs the note had stay, as long as they exist. A call that
+still names the PDF by its old path works on the PDF as it is now.
+
+Every change waits until the notes of its PDF were read. At start all notes of all PDFs are read in one pass over the
+notes, each note once, with a turn for the window every 20 milliseconds.
 
 ### Where a new annotation goes
 
-Annotations stand in reading order: by page, and on a page by text index when both have one, else by the height on the
-page. A new one is put after its predecessor and after the text the user wrote below that one, but before the next
+Annotations stand in reading order. By page. On a page the text comes by text index and offset. An area goes before the
+first text (by index) that starts lower on the page than the area, else after the last text. A note on the page goes
+last. Without heights an area goes after the text. Ties are broken by quote and comment, so any set has one order.
+
+A new annotation is put after its predecessor and after the text the user wrote below that one, but before the next
 heading. Without a predecessor it goes before its successor. Without both it goes to the end. The plugin never reorders
 what is there.
 
@@ -111,7 +124,10 @@ what is there.
 - A selection that starts or ends inside a word is widened to the whole word. Blanks at its ends are cut off.
 - A selection over several pages makes one annotation per page; the comment goes to the first.
 - The quote joins the lines of the text. A hyphen at the end of a line is removed when the next line goes on with a
-  small letter, except when the page has the same word with a hyphen inside a line.
+  small letter, except: the page has the word with the hyphen inside a line (kept); the page has the joined word
+  (removed); the word before the hyphen already has a hyphen (kept); the word before is multi, self, non or semi, the
+  rest has four letters or more and the joined word is not an ordinary one such as multiple or seminar (kept).
+  Otherwise removed. A next line that starts with a capital or a digit keeps the hyphen.
 - The same selection highlighted twice changes the colour of the first one instead of making a second.
 - A PDF without text (a scan): the first drag that selects nothing on a page without a text layer shows a notice that
   names "Mark an area", once per PDF and session.
@@ -129,7 +145,11 @@ open the panel.
 Cmd+Z and Cmd+Shift+Z while the PDF tab is active and no text field has the focus, two commands, and an "Undo" button
 in the notice after a deletion. Every change stores the note's text before and after. If the note still is as the change
 left it, undo writes the old text back byte for byte. If not, it takes back only its own annotation (removes the
-created one, puts back the deleted one, the old colour or comment). At most 100 steps per PDF, in memory.
+created one, puts back the deleted one, the old colour or comment). A step that changes nothing (its annotation is
+already gone or already so) is dropped, and the step before it is taken, so one key press does something visible while
+a step can. Undo and redo report whether the note changed. The "Undo" button of a deletion takes that deletion back
+and moves it to the redo steps, so Cmd+Z does not take it back a second time; when Cmd+Z already took it back, the button
+does nothing. At most 100 steps per PDF, in memory.
 
 ## Commands
 
@@ -191,11 +211,13 @@ export class PdfNotes {
   noteOf(pdf: string): string | undefined;
   // height: distance from the page's top, for places on the page now shown, to put areas between text
   add(pdf: string, items: Omit<Annotation, "id">[], height?: (a: Annotation) => number | undefined): Promise<Written[]>;
-  recolour(pdf: string, target: Written, colour: Colour): Promise<void>;
-  comment(pdf: string, target: Written, text: string): Promise<void>;
-  remove(pdf: string, target: Written): Promise<void>;
-  undo(pdf: string): Promise<boolean>;
+  recolour(pdf: string, target: Written, colour: Colour): Promise<boolean>; // false: the annotation or its note is gone
+  comment(pdf: string, target: Written, text: string): Promise<boolean>; // false: the annotation or its note is gone
+  // undefined: the annotation is gone; else a function that takes this deletion back, whatever was changed after it
+  remove(pdf: string, target: Written): Promise<(() => Promise<boolean>) | undefined>;
+  undo(pdf: string): Promise<boolean>; // true only when the text of the note changed
   redo(pdf: string): Promise<boolean>;
+  loadAll(pdfs: readonly string[]): Promise<void>; // the notes of many PDFs in one pass over the notes
 }
 
 // src/viewer.ts

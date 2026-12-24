@@ -66,21 +66,61 @@ function numbers(text: string | undefined, count: number, whole: boolean): numbe
   return valid ? values : undefined;
 }
 
-// Reading order: by page; by text item and offset when both are text; by height on the page when both have one.
-// Otherwise text comes before areas and areas before notes on the page; a higher area comes first.
-export function compareAnnotations(a: Annotation, b: Annotation, height?: (a: Annotation) => number | undefined): number {
-  if (a.place.page !== b.place.page) return a.place.page - b.place.page;
-  const sa = a.place.selection;
-  const sb = b.place.selection;
-  if (sa && sb) return sa[0] - sb[0] || sa[1] - sb[1] || sa[2] - sb[2] || sa[3] - sb[3];
-  const ha = height?.(a);
-  const hb = height?.(b);
-  if (ha !== undefined && hb !== undefined) return ha - hb;
-  const rank = (p: Place) => (p.selection ? 0 : p.rect ? 1 : 2);
-  if (rank(a.place) !== rank(b.place)) return rank(a.place) - rank(b.place);
-  const ra = a.place.rect;
-  const rb = b.place.rect;
-  return ra && rb ? rb[3] - ra[3] : 0;
+// The reading order of the annotations, for any set of them at once. Text comes by page and item index. An area
+// goes before the first text on its page (by index) that starts lower than it, else after the last text. A note on
+// the page goes last. With the heights unknown an area goes after the text. Ties are broken by quote and comment,
+// so the same set always gives the same order.
+export function sortAnnotations<T extends Annotation>(list: readonly T[], height?: (a: Annotation) => number | undefined): T[] {
+  const keys = new Map<T, number[]>(); // page, position, height, minus the top of an area
+  const pages = [...new Set(list.map((a) => a.place.page))];
+  for (const page of pages) {
+    const here = list.filter((a) => a.place.page === page);
+    const texts = here.filter((a) => a.place.selection !== undefined).sort((a, b) => compareSelections(a, b));
+    const heights = texts.map((t) => height?.(t));
+    texts.forEach((t, i) => keys.set(t, [page, 2 * i + 2, 0, 0]));
+    const after = 2 * texts.length + 1;
+    for (const a of here) {
+      if (a.place.selection !== undefined) continue;
+      const top = -(a.place.rect?.[3] ?? 0);
+      const h = height?.(a);
+      if (a.place.rect === undefined) {
+        keys.set(a, [page, 2 * texts.length + 3, 0, 0]); // a note on the page
+      } else if (h === undefined) {
+        keys.set(a, [page, after, Infinity, top]);
+      } else {
+        const first = heights.findIndex((th) => th !== undefined && th > h);
+        keys.set(a, [page, first < 0 ? after : 2 * first + 1, h, top]);
+      }
+    }
+  }
+  return [...list].sort((a, b) => {
+    const ka = keys.get(a) ?? [];
+    const kb = keys.get(b) ?? [];
+    for (let i = 0; i < 4; i++) {
+      if (ka[i] !== kb[i]) return ka[i] < kb[i] ? -1 : 1;
+    }
+    return compareText(a, b);
+  });
+}
+
+function compareSelections(a: Annotation, b: Annotation): number {
+  const sa = a.place.selection ?? [0, 0, 0, 0];
+  const sb = b.place.selection ?? [0, 0, 0, 0];
+  for (let i = 0; i < 4; i++) {
+    if (sa[i] !== sb[i]) return sa[i] - sb[i];
+  }
+  return compareText(a, b);
+}
+
+function compareText(a: Annotation, b: Annotation): number {
+  for (const [x, y] of [
+    [a.quote, b.quote],
+    [a.comment, b.comment],
+    [a.id, b.id],
+  ]) {
+    if (x !== y) return x < y ? -1 : 1;
+  }
+  return 0;
 }
 
 // The same place in the PDF: a second highlight of it recolours the first one instead of adding a second.

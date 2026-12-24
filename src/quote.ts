@@ -2,19 +2,41 @@
 
 const WORD_CHAR = /[\p{L}\p{N}]/u;
 const ASCII_PUNCTUATION = /[!-/:-@[-`{-~]/;
+// A link starts with "[" and a "](" after it; an entity is "&name;" or "&#digits;" or "&#x hex;".
+const LINK_AHEAD = /^\[[^\]]*\]\(/;
+const ENTITY_AHEAD = /^&(#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});/;
 
-// The words of a page that have a hyphen inside one line ("pre-training"), lower case.
-export function hyphenWords(lines: readonly string[]): Set<string> {
+// The words of a page, lower case: a word with a hyphen inside a line ("pre-training") is one word.
+export function pageWords(lines: readonly string[]): Set<string> {
   const words = new Set<string>();
   for (const line of lines) {
-    for (const m of line.matchAll(/(\p{L}+)-(\p{L}+)/gu)) words.add(`${m[1]}-${m[2]}`.toLowerCase());
+    for (const m of line.matchAll(/\p{L}+(?:-\p{L}+)*/gu)) words.add(m[0].toLowerCase());
   }
   return words;
 }
 
-// Lines of one quote. A hyphen at a line end is dropped when the next line goes on with a small letter,
-// unless the page has the same word with a hyphen inside a line.
-export function quoteFromLines(lines: readonly string[], inlineWords: ReadonlySet<string> = new Set()): string {
+// The left parts that a hyphen at a line end keeps when the word goes on, and the joined words that are ordinary.
+const COMPOUND_PREFIXES = new Set(["multi", "self", "non", "semi"]);
+const ORDINARY = new Set([
+  "multiple", "multiples", "multiply", "multiplies", "multiplied", "multiplying", "multiplicity",
+  "multitude", "multitudes", "selfish", "seminar", "seminars", "semiconductor", "semiconductors", "nonetheless",
+]);
+
+// Whether the hyphen at the end of the previous line stays, when the next line goes on with a small letter. The
+// page's words decide first; then a left part with a hyphen inside keeps it; then the compound prefixes.
+function keepsHyphen(previous: string, line: string, words: ReadonlySet<string>): boolean {
+  const head = /(\p{L}+(?:-\p{L}+)*)-$/u.exec(previous)?.[1] ?? "";
+  const left = head.slice(head.lastIndexOf("-") + 1).toLowerCase();
+  const right = (/^\p{L}+/u.exec(line)?.[0] ?? "").toLowerCase();
+  if (words.has(`${left}-${right}`)) return true;
+  if (words.has(`${left}${right}`)) return false;
+  if (head.includes("-")) return true;
+  return COMPOUND_PREFIXES.has(left) && right.length >= 4 && !ORDINARY.has(`${left}${right}`);
+}
+
+// Lines of one quote. A hyphen at a line end is dropped when the next line goes on with a small letter, unless
+// keepsHyphen says it stays. A next line with a capital or a digit keeps the hyphen as it is.
+export function quoteFromLines(lines: readonly string[], words: ReadonlySet<string> = new Set()): string {
   let out = "";
   let previous = "";
   for (const raw of lines) {
@@ -23,10 +45,7 @@ export function quoteFromLines(lines: readonly string[], inlineWords: ReadonlySe
     if (out === "") {
       out = line;
     } else if (previous.endsWith("-") && /^\p{Ll}/u.test(line)) {
-      const left = /(\p{L}+)-$/u.exec(previous)?.[1] ?? "";
-      const right = /^\p{L}+/u.exec(line)?.[0] ?? "";
-      const keep = inlineWords.has(`${left}-${right}`.toLowerCase());
-      out = keep ? out + line : out.slice(0, -1) + line;
+      out = keepsHyphen(previous, line, words) ? out + line : out.slice(0, -1) + line;
     } else {
       out = `${out} ${line}`;
     }
@@ -58,10 +77,11 @@ export function escapeQuote(text: string): string {
     else if (c === "_") escape = !isWordChar(prev) || !isWordChar(next);
     else if (c === "#" || c === "-" || c === ">") escape = i === 0;
     else if (c === "+") escape = i === 0 && next === " ";
-    else if (c === "[") escape = next === "[";
+    else if (c === "[") escape = next === "[" || next === "^" || prev === "!" || (i === 0 && next === "!") || LINK_AHEAD.test(text.slice(i));
+    else if (c === "&") escape = ENTITY_AHEAD.test(text.slice(i));
     else if (c === "%") escape = prev === "%" || next === "%";
     else if (c === "=" || c === "~") escape = prev === c || next === c;
-    else if (c === "^") escape = i === text.length - 1 && prev === " ";
+    else if (c === "^") escape = (i === 0 || /\s/.test(prev)) && /^\^[A-Za-z0-9-]*$/.test(text.slice(i));
     else if (c === "." || c === ")") escape = orderedMarker !== null && i === orderedMarker[0].length - 1;
     out += escape ? `\\${c}` : c;
   }
