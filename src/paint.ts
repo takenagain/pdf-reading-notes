@@ -4,6 +4,7 @@ import { Signal } from "./signal";
 import type { PdfPage, PdfViewer } from "./viewer";
 
 const FLASH_MS = 1600; // how long a jump shows the highlight it went to
+const MARK_SLOP_PX = 14; // a note on the page is a small square: a finger is wider than a mouse, so the tap has room
 
 // One element on a page: a line of a selection, an area, the note on the page, or the dot of a comment.
 // Boxes are in percent of the page.
@@ -131,7 +132,8 @@ export class Painter {
     for (const el of this.viewer.el.querySelectorAll<HTMLElement>(".prn-hit")) {
       const annotation = this.owner.get(el);
       const r = el.getBoundingClientRect();
-      const box = { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+      const slop = el.classList.contains("prn-mark") ? MARK_SLOP_PX : 0;
+      const box = { left: r.left - slop, top: r.top - slop, right: r.right + slop, bottom: r.bottom + slop };
       if (!annotation || !contains(box, event.clientX, event.clientY)) continue;
       if (!best || area(box) < area(best.box)) best = { annotation, box };
     }

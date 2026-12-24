@@ -131,7 +131,8 @@ class Viewer implements PdfViewer {
     const bus = this.parts()?.eventBus;
     if (!bus) return () => undefined;
     const handle = (event: PdfJsEvent): void => {
-      if (isPageView(event.source)) listener(pageOf(event.source));
+      // A page that pdf.js is tearing down has no viewport any more: it is not painted.
+      if (isPageView(event.source) && event.source.viewport) listener(pageOf(event.source));
     };
     // The text layer comes after the page, so a page is painted again when its text arrives.
     const names = ["pagerendered", "textlayerrendered"];
