@@ -6,7 +6,7 @@ const css = readFileSync(new URL("../styles.css", import.meta.url), "utf8");
 const tints = Object.fromEntries(
   [...css.matchAll(/\.prn-(\w+) \{ --prn-colour: (\d+), (\d+), (\d+); \}/g)].map((m) => [m[1], [Number(m[2]), Number(m[3]), Number(m[4])]]),
 );
-const alpha = Number(/rgba\(var\(--prn-colour\), ([\d.]+)\)/.exec(css)?.[1]);
+const alpha = Number(/\.prn-group \{[^}]*opacity: ([\d.]+)/.exec(css)?.[1]);
 
 // CIEDE2000 colour difference (Sharma, Wu and Dalal, 2005).
 function toLab([r, g, b]: number[]): number[] {
@@ -73,6 +73,6 @@ describe("the highlight tints", () => {
   it("keeps the layer out of its own stacking context, so the multiply blend reaches the page", () => {
     const layer = /\.prn-layer \{([^}]*)\}/.exec(css)?.[1] ?? "";
     expect(layer).not.toMatch(/z-index/);
-    expect(css).toMatch(/\.prn-hl \{[^}]*mix-blend-mode: multiply/);
+    expect(css).toMatch(/\.prn-group \{[^}]*mix-blend-mode: multiply/);
   });
 });

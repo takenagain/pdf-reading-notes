@@ -1,21 +1,20 @@
-import { setIcon } from "obsidian";
+import { setIcon, setTooltip } from "obsidian";
 import { sameAnnotation, type Annotation } from "./annotation";
 import { area, contains, inPercent, joinLines, relativeTo, type Box } from "./boxes";
+import { bubbleSpots, EDGE_PX, sideOf, type Bubble } from "./bubble";
 import { Signal } from "./signal";
+import { isTouchScreen } from "./touch";
 import type { PageItem, PdfPage, PdfViewer } from "./viewer";
 
 const FLASH_MS = 1600; // how long a jump shows the highlight it went to
-const MARK_SLOP_PX = 14; // a note on the page is a small square: a finger is wider than a mouse, so the tap has room
+const BUBBLE_PX = 14; // the speech bubble of a comment, on a desktop
+const BUBBLE_TOUCH_PX = 20; // on a touch screen, where a finger needs a bigger mark
+const HIT_PX = 24; // a click on a bubble counts within this square at least
+const HIT_TOUCH_PX = 44; // on a touch screen
+const UNDERLINE_PX = 2; // the thin line under a highlight that has a comment
+const PREVIEW_CHARS = 80; // the start of a comment, in the tooltip of its bubble
 
-// One element on a page: a line of a selection, an area, the note on the page, or the dot of a comment.
-// Boxes are in percent of the page.
-interface Mark {
-  annotation: Annotation;
-  kind: "prn-hl" | "prn-area" | "prn-mark" | "prn-dot";
-  box?: Box;
-}
-
-// A click on a highlight: the annotation, and where its mark is on the screen.
+// A click on a highlight or a bubble: the annotation, and where its mark is on the screen.
 export interface Tap {
   annotation: Annotation;
   box: Box;
@@ -28,7 +27,7 @@ export class Painter {
   private annotations: readonly Annotation[] = [];
   private flashing: Annotation | undefined; // the highlight a jump went to, shown for a moment
   private flashTimer: ReturnType<typeof setTimeout> | undefined;
-  private readonly owner = new WeakMap<HTMLElement, Annotation>();
+  private readonly owner = new WeakMap<HTMLElement, Annotation>(); // the highlights and the bubbles, by element
   private readonly stopPages: () => void;
   private readonly onClick = (event: MouseEvent): void => this.tapAt(event);
 
@@ -56,7 +55,7 @@ export class Painter {
 
   // The first box of an annotation on the screen, or undefined when it is not painted.
   boxOf(target: Annotation): Box | undefined {
-    for (const el of this.viewer.el.querySelectorAll<HTMLElement>(".prn-hit")) {
+    for (const el of this.viewer.el.querySelectorAll<HTMLElement>(".prn-hit, .prn-dot")) {
       const annotation = this.owner.get(el);
       if (!annotation || !sameAnnotation(annotation, target)) continue;
       const r = el.getBoundingClientRect();
@@ -76,78 +75,135 @@ export class Painter {
     for (const page of this.viewer.pages()) this.paint(page);
   }
 
+  // Every annotation of the page: its highlight in one group, its underline and its bubble. The measuring is done
+  // first and the writing after it, so the page is laid out once.
   private paint(page: PdfPage): void {
     const layer = layerOf(page);
     layer.replaceChildren();
     const frame = page.frame();
     const size = { width: frame.right - frame.left, height: frame.bottom - frame.top };
     if (size.width === 0 || size.height === 0) return;
+    const doc = layer.ownerDocument;
+    const bubbleSize = isTouchScreen(doc) ? BUBBLE_TOUCH_PX : BUBBLE_PX;
 
-    // All the measuring first, then all the writing: a write between two reads makes the browser lay out again.
     const items = new Map(page.items().map((item) => [item.index, item]));
-    const marks: Mark[] = [];
+    const fragment = doc.createDocumentFragment();
+    const bubbles: { annotation: Annotation; bubble: Bubble }[] = [];
     for (const annotation of this.annotations) {
       if (annotation.place.page !== page.number) continue;
       const { selection, rect } = annotation.place;
       const hasComment = annotation.comment !== "";
       if (selection) {
         const boxes = selectionBoxes(items, selection).map((box) => relativeTo(box, frame));
-        for (const line of joinLines(boxes)) marks.push({ annotation, kind: "prn-hl", box: inPercent(line, size) });
-        // The dot marks where the selection ends, which is the last piece of text, not the last line on the page.
+        const lines = joinLines(boxes);
+        if (lines.length === 0) continue;
+        fragment.append(this.groupOf(annotation, lines, size));
+        if (!hasComment) continue;
+        for (const line of lines) fragment.append(this.underlineOf(annotation, line, size));
+        // The bubble is at the end of the selection: the last piece of text, not the last line on the page.
         const end = boxes.at(-1);
-        if (end && hasComment) marks.push({ annotation, kind: "prn-dot", box: inPercent(dotAt(end), size) });
+        const horizontal = { left: Math.min(...lines.map((l) => l.left)), right: Math.max(...lines.map((l) => l.right)) };
+        if (end) bubbles.push({ annotation, bubble: { side: sideOf(horizontal, size.width), y: (end.top + end.bottom) / 2 } });
       } else if (rect) {
         const local = page.toView(rect);
-        marks.push({ annotation, kind: "prn-area", box: inPercent(local, size) });
-        if (hasComment) marks.push({ annotation, kind: "prn-dot", box: inPercent(dotAt(local), size) });
+        fragment.append(this.pieceOf(annotation, "prn-area", inPercent(local, size)));
+        if (hasComment) bubbles.push({ annotation, bubble: { side: sideOf(local, size.width), y: local.bottom } });
       } else {
-        marks.push({ annotation, kind: "prn-mark" });
+        // A note on the page has no place in the text: its bubble is at the top of the left margin.
+        bubbles.push({ annotation, bubble: { side: "left", y: EDGE_PX + bubbleSize / 2 } });
       }
     }
-
-    const fragment = layer.ownerDocument.createDocumentFragment();
-    for (const mark of marks) fragment.append(this.elementOf(mark));
+    const spots = bubbleSpots(
+      bubbles.map((b) => b.bubble),
+      size.width,
+      bubbleSize,
+    );
+    bubbles.forEach(({ annotation }, i) => fragment.append(this.bubbleOf(annotation, spots[i], bubbleSize)));
     layer.append(fragment);
   }
 
-  private elementOf({ annotation, kind, box }: Mark): HTMLElement {
+  // One annotation's highlight on this page is one group: its boxes are solid inside it, and the group is blended with
+  // the page at the strength of the highlight. So boxes that overlap inside one annotation do not paint darker.
+  private groupOf(annotation: Annotation, lines: Box[], size: { width: number; height: number }): HTMLElement {
+    const group = this.viewer.el.ownerDocument.createElement("div");
+    group.className = `prn-group prn-${annotation.colour}`;
+    for (const line of lines) group.append(this.pieceOf(annotation, "prn-hl", inPercent(line, size)));
+    return group;
+  }
+
+  // The thin line under a highlight that has a comment, so that the highlight and its bubble are seen together.
+  private underlineOf(annotation: Annotation, line: Box, size: { width: number; height: number }): HTMLElement {
     const el = this.viewer.el.ownerDocument.createElement("div");
-    el.className = kind === "prn-dot" ? `prn-dot prn-${annotation.colour}` : `prn-hit ${kind} prn-${annotation.colour}`;
-    // The mark of a comment is a speech bubble: Obsidian's own icon, in the colour of the annotation.
-    if (kind === "prn-dot") setIcon(el, "message-square");
-    if (kind !== "prn-dot") this.owner.set(el, annotation);
-    if (kind !== "prn-dot" && this.flashing && sameAnnotation(this.flashing, annotation)) el.classList.add("prn-flash");
-    if (box) {
-      el.style.left = `${box.left}%`;
-      el.style.top = `${box.top}%`;
-      if (kind !== "prn-dot") {
-        el.style.width = `${box.right - box.left}%`;
-        el.style.height = `${box.bottom - box.top}%`;
-      }
-    }
+    el.className = `prn-under prn-${annotation.colour}`;
+    const box = inPercent(line, size);
+    el.style.left = `${box.left}%`;
+    el.style.width = `${box.right - box.left}%`;
+    el.style.top = `calc(${box.bottom}% - ${UNDERLINE_PX}px)`;
     return el;
   }
 
-  // The highlight under the pointer with the smallest area, so the inner one of two is the one taken.
+  private pieceOf(annotation: Annotation, kind: "prn-hl" | "prn-area", box: Box): HTMLElement {
+    const el = this.viewer.el.ownerDocument.createElement("div");
+    el.className = `prn-hit ${kind} prn-${annotation.colour}`;
+    this.owner.set(el, annotation);
+    this.markFlash(el, annotation);
+    el.style.left = `${box.left}%`;
+    el.style.top = `${box.top}%`;
+    el.style.width = `${box.right - box.left}%`;
+    el.style.height = `${box.bottom - box.top}%`;
+    return el;
+  }
+
+  // The speech bubble: Obsidian's own icon, in the colour of the annotation, in the margin of the page.
+  private bubbleOf(annotation: Annotation, spot: { left: number; top: number }, size: number): HTMLElement {
+    const el = this.viewer.el.ownerDocument.createElement("div");
+    el.className = `prn-dot prn-${annotation.colour}`;
+    this.owner.set(el, annotation);
+    this.markFlash(el, annotation);
+    setIcon(el, "message-square");
+    setTooltip(el, previewOf(annotation.comment));
+    el.style.left = `${spot.left}px`;
+    el.style.top = `${spot.top}px`;
+    el.style.width = `${size}px`;
+    el.style.height = `${size}px`;
+    return el;
+  }
+
+  private markFlash(el: HTMLElement, annotation: Annotation): void {
+    if (this.flashing && sameAnnotation(this.flashing, annotation)) el.classList.add("prn-flash");
+  }
+
+  // The highlight or the bubble under the pointer with the smallest area, so the inner one of two is the one taken.
+  // A bubble counts within a square around it, which is larger than the bubble itself.
   private tapAt(event: MouseEvent): void {
     if (this.viewer.selection()) return;
+    const hit = isTouchScreen(this.viewer.el.ownerDocument) ? HIT_TOUCH_PX : HIT_PX;
     let best: Tap | undefined;
-    for (const el of this.viewer.el.querySelectorAll<HTMLElement>(".prn-hit")) {
+    for (const el of this.viewer.el.querySelectorAll<HTMLElement>(".prn-hit, .prn-dot")) {
       const annotation = this.owner.get(el);
+      if (!annotation) continue;
       const r = el.getBoundingClientRect();
-      const slop = el.classList.contains("prn-mark") ? MARK_SLOP_PX : 0;
-      const box = { left: r.left - slop, top: r.top - slop, right: r.right + slop, bottom: r.bottom + slop };
-      if (!annotation || !contains(box, event.clientX, event.clientY)) continue;
+      const box = el.classList.contains("prn-dot") ? aroundCentre(r, hit) : { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+      if (!contains(box, event.clientX, event.clientY)) continue;
       if (!best || area(box) < area(best.box)) best = { annotation, box };
     }
     if (best) this.taps.emit(best);
   }
 }
 
-// The speech bubble of a comment: at the right end of a box, in the middle of its height.
-function dotAt(box: Box): Box {
-  const mid = (box.top + box.bottom) / 2;
-  return { left: box.right, top: mid, right: box.right, bottom: mid };
+// The square of a bubble's hit area: its centre, and at least `min` on each side.
+function aroundCentre(r: DOMRect, min: number): Box {
+  const cx = (r.left + r.right) / 2;
+  const cy = (r.top + r.bottom) / 2;
+  const half = Math.max(min, r.width) / 2;
+  return { left: cx - half, top: cy - half, right: cx + half, bottom: cy + half };
+}
+
+// The start of a comment for the tooltip of its bubble. A note without a comment says what it is.
+function previewOf(comment: string): string {
+  const first = comment.split("\n")[0].trim();
+  if (first === "") return "Note on the page";
+  return first.length > PREVIEW_CHARS ? `${first.slice(0, PREVIEW_CHARS - 1)}…` : first;
 }
 
 function layerOf(page: PdfPage): HTMLElement {

@@ -11,15 +11,21 @@
 /* One layer above each rendered page. It takes no pointer, so the text stays selectable. It has no z-index: a z-index
    makes it a stacking context, and then multiply blends the tint with nothing, so the black text turns coloured. */
 .prn-layer { position: absolute; inset: 0; pointer-events: none; }
-.prn-hl { position: absolute; background: rgba(var(--prn-colour), 0.5); mix-blend-mode: multiply; border-radius: 2px; }
+/* One group per annotation on a page. Its boxes are solid inside it and the group is blended with the page at the strength
+   of the highlight, so boxes that overlap inside one annotation (the lines of a highlight that run into each other) do not
+   paint darker. The strength is the opacity of the group. */
+.prn-group { position: absolute; inset: 0; mix-blend-mode: multiply; opacity: 0.5; }
+.prn-hl { position: absolute; background: rgb(var(--prn-colour)); border-radius: 2px; }
 .prn-area { position: absolute; border: 1.5px solid rgb(var(--prn-colour)); }
-.prn-mark { position: absolute; left: 4px; top: 4px; width: 12px; height: 12px; border-radius: 3px; background: rgb(var(--prn-colour)); pointer-events: auto; cursor: pointer; }
-/* The mark of a comment: a speech bubble at the end of the highlight, a little to the right so it covers the space after the text. */
-.prn-dot { position: absolute; width: 12px; height: 12px; color: rgb(var(--prn-colour)); transform: translate(2px, -50%); line-height: 0; }
-.prn-dot svg { width: 12px; height: 12px; fill: rgb(var(--prn-colour)); stroke: rgb(var(--prn-colour)); }
+/* The thin line under a highlight with a comment: solid, so it is not weakened by the strength of the highlight. */
+.prn-under { position: absolute; height: 2px; background: rgb(var(--prn-colour)); }
+/* The speech bubble of a comment: in the margin of the page, beside the end of the highlight, so it covers no text. Its
+   size and place are set by the script. The bubble counts as a tap within a larger square (paint.ts). */
+.prn-dot { position: absolute; color: rgb(var(--prn-colour)); line-height: 0; }
+.prn-dot svg { width: 100%; height: 100%; fill: rgb(var(--prn-colour)); stroke: rgb(var(--prn-colour)); }
 
 /* A page with a dark theme is inverted by Obsidian: multiply would vanish, so screen is used there. */
-.pdf-container.mod-themed .prn-hl { mix-blend-mode: screen; opacity: 0.75; }
+.pdf-container.mod-themed .prn-group { mix-blend-mode: screen; opacity: 0.75; }
 
 /* The selection bar: above the selection, or at the lower edge of the view on a touch screen. */
 /* The bar wraps into two rows on a narrow screen, so it never runs off the edge. A press on it does not select its labels or open the
@@ -48,11 +54,11 @@ button.prn-swatch { width: 22px; min-width: 22px; height: 22px; min-height: 22px
 button.prn-swatch.is-current { box-shadow: 0 0 0 2px var(--background-primary), 0 0 0 4px rgb(var(--prn-colour)); }
 
 /* A jump shows the highlight it went to: it pulses for a moment. */
-.prn-hit.prn-flash { animation: prn-pulse 0.4s ease-in-out 4; }
+.prn-flash { animation: prn-pulse 0.4s ease-in-out 4; }
 @keyframes prn-pulse { 50% { box-shadow: 0 0 0 4px rgb(var(--prn-colour)); } }
 
 /* The card: beside a highlight, or a sheet at the lower edge on a phone. */
-.prn-card { position: fixed; z-index: 1001; width: 260px; padding: 8px; display: flex; flex-direction: column; gap: 8px; border-radius: var(--radius-m); background: var(--background-primary); border: 1px solid var(--background-modifier-border); box-shadow: var(--shadow-s); }
+.prn-card { position: fixed; z-index: 1001; padding: 8px; display: flex; flex-direction: column; gap: 8px; border-radius: var(--radius-m); background: var(--background-primary); border: 1px solid var(--background-modifier-border); box-shadow: var(--shadow-s); }
 .prn-card-text { width: 100%; min-height: 64px; resize: vertical; font-size: var(--font-ui-small); }
 .prn-card-colours, .prn-card-actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .prn-card-actions button { min-height: 28px; padding: 2px 8px; font-size: var(--font-ui-small); }
