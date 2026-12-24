@@ -1,7 +1,8 @@
+import { setIcon } from "obsidian";
 import { sameAnnotation, type Annotation } from "./annotation";
 import { area, contains, inPercent, joinLines, relativeTo, type Box } from "./boxes";
 import { Signal } from "./signal";
-import type { PdfPage, PdfViewer } from "./viewer";
+import type { PageItem, PdfPage, PdfViewer } from "./viewer";
 
 const FLASH_MS = 1600; // how long a jump shows the highlight it went to
 const MARK_SLOP_PX = 14; // a note on the page is a small square: a finger is wider than a mouse, so the tap has room
@@ -83,7 +84,7 @@ export class Painter {
     if (size.width === 0 || size.height === 0) return;
 
     // All the measuring first, then all the writing: a write between two reads makes the browser lay out again.
-    const items = new Map(page.items().map((item) => [Number(item.dataset.idx), item]));
+    const items = new Map(page.items().map((item) => [item.index, item]));
     const marks: Mark[] = [];
     for (const annotation of this.annotations) {
       if (annotation.place.page !== page.number) continue;
@@ -112,6 +113,8 @@ export class Painter {
   private elementOf({ annotation, kind, box }: Mark): HTMLElement {
     const el = this.viewer.el.ownerDocument.createElement("div");
     el.className = kind === "prn-dot" ? `prn-dot prn-${annotation.colour}` : `prn-hit ${kind} prn-${annotation.colour}`;
+    // The mark of a comment is a speech bubble: Obsidian's own icon, in the colour of the annotation.
+    if (kind === "prn-dot") setIcon(el, "message-square");
     if (kind !== "prn-dot") this.owner.set(el, annotation);
     if (kind !== "prn-dot" && this.flashing && sameAnnotation(this.flashing, annotation)) el.classList.add("prn-flash");
     if (box) {
@@ -141,7 +144,7 @@ export class Painter {
   }
 }
 
-// The dot of a comment: at the right end of a box, in the middle of its height.
+// The speech bubble of a comment: at the right end of a box, in the middle of its height.
 function dotAt(box: Box): Box {
   const mid = (box.top + box.bottom) / 2;
   return { left: box.right, top: mid, right: box.right, bottom: mid };
@@ -156,20 +159,36 @@ function layerOf(page: PdfPage): HTMLElement {
   return layer;
 }
 
-// Client rectangles of the selected text, from the first item and offset to the last one.
+// Client rectangles of the selected text, from the first item and offset to the last one. Items that run in
+// another direction than the first one are not painted, as they are not in the quote.
 function selectionBoxes(
-  items: Map<number, HTMLElement>,
+  items: Map<number, PageItem>,
   [first, firstOffset, last, lastOffset]: [number, number, number, number],
 ): Box[] {
   const from = items.get(first);
   const to = items.get(last);
   if (!from || !to) return [];
-  const range = from.ownerDocument.createRange();
-  const start = pointIn(from, firstOffset);
-  const end = pointIn(to, lastOffset);
-  range.setStart(start.node, start.offset);
-  range.setEnd(end.node, end.offset);
-  return Array.from(range.getClientRects(), (r) => ({ left: r.left, top: r.top, right: r.right, bottom: r.bottom }));
+  const boxes: Box[] = [];
+  const indexes = [...items.keys()].filter((index) => index >= first && index <= last).sort((a, b) => a - b);
+  for (const index of indexes) {
+    const item = items.get(index);
+    if (!item || item.vertical !== from.vertical) continue;
+    const range = item.el.ownerDocument.createRange();
+    if (index === first) {
+      const start = pointIn(item.el, firstOffset);
+      range.setStart(start.node, start.offset);
+    } else {
+      range.setStart(item.el, 0);
+    }
+    if (index === last) {
+      const end = pointIn(item.el, lastOffset);
+      range.setEnd(end.node, end.offset);
+    } else {
+      range.setEnd(item.el, item.el.childNodes.length);
+    }
+    for (const r of range.getClientRects()) boxes.push({ left: r.left, top: r.top, right: r.right, bottom: r.bottom });
+  }
+  return boxes;
 }
 
 // The text node and the offset inside it for a character offset in one text item.
