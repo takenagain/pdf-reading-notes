@@ -106,22 +106,30 @@ what is there.
 ## On the page
 
 - **Highlights**: a layer above each rendered page, rectangles from the text layer in percent of the page, so zoom does
-  not move them. `mix-blend-mode: multiply`; `screen` only where Obsidian darkens the page (`.pdf-container.mod-themed`).
-  The layer has no z-index: a z-index would make it a stacking context, the blend would reach nothing, and black text
-  would turn coloured. The five tints are at 50 % strength on white and any two differ by at least 20 CIEDE2000 there
-  (`tests/tints.test.ts`). One rectangle per text line (rectangles of one line are joined). Areas have an outline. A note
-  on the page is a small mark at the page's left edge. An annotation with a comment has a speech bubble at its end
-  (Obsidian's `message-square` icon, 12 px, filled in the colour of the annotation), a little to the right of the text
-  so it covers the space after the last word. Pieces of text that run in another direction than the piece where the
+  not move them. One group per annotation on a page, with `mix-blend-mode: multiply` and the strength as its opacity
+  (50 %); the boxes inside are solid, so boxes that overlap inside one annotation do not paint darker. Only text lines
+  are joined into one rectangle, and not across a gap of more than about one and a half line heights, so the two columns
+  of a page stay apart. On a page that Obsidian darkens (`.pdf-container.mod-themed`) the group is a normal blend at 35 %:
+  screen lights the bright colours so far that the light text on them is lost (`tests/tints.test.ts` checks at least 4.5
+  to 1 for all five). The layer has no z-index: a z-index would make it a stacking context, the blend would reach nothing,
+  and black text would turn coloured. The five tints are at 50 % strength on white and any two differ by at least 20
+  CIEDE2000 there. Areas have an outline. An annotation with a comment has a thin line under each of its lines, in its
+  colour. A comment has a speech bubble (Obsidian's `message-square` icon, 14 px, 20 px on touch) in the margin of the
+  page, 4 px inside the nearer edge (left when the highlight's middle is in the left half of the page), at the height of the
+  end of the highlight (the area's bottom edge for an area). Two bubbles at one height stand side by side. A note on the
+  page has the same bubble at the top of the left margin. Its tooltip is the start of the comment; a click or tap within a
+  24 px square (44 px on touch) opens the card. Pieces of text that run in another direction than the piece where the
   selection starts (a stamp in the margin) are not in the quote and not painted; the link keeps Obsidian's numbers.
 - **Selection bar**: five colours, "Comment", "Copy link". With a mouse it stands above the selection (below it when
   there is no room). On touch devices it is a bar at the lower edge of the PDF view, above Obsidian's own bar and the
   safe area, because iOS puts its own menu above a selection. A click on a colour highlights; "Comment" highlights in
   the colour used last and opens the card with the cursor in the comment. The bar never takes the selection away before
   it has used it.
-- **Card**: a click or tap on a highlight opens a small card beside it: the comment (a text field, saved half a second
-  after the last key and when the card closes), the five colours, "Copy link", "Open in note", "Delete". The card stays
-  inside the scrolling part of the PDF pane, below the toolbar and the tab header. On a phone it is a sheet at the lower
+- **Card**: a click or tap on a highlight or a bubble opens a small card beside it: the comment (a text field, saved half a
+  second after the last key and when the card closes), the five colours, "Copy link", "Open in note", "Delete". With a
+  mouse the cursor goes to the end of the comment; on touch the keyboard stays shut until the comment is tapped. The card
+  is at most 260 px wide and never wider than its pane minus 8 px on each side, and it stays inside the scrolling part of
+  the PDF pane, below the toolbar and the tab header. On a phone it is a sheet at the lower
   edge, above the keyboard (`visualViewport`). Escape, a click outside or scrolling away closes it. Overlapping
   highlights: the one with the smallest area under the pointer. Every change the card makes is a job of its own queue:
   a job that fails shows a notice, and the jobs after it still run. A comment that cannot be saved because its
@@ -188,15 +196,22 @@ Nothing is written that was not understood.
 | `src/annotation.ts` | Types `Annotation`, `Place`, `Colour`, the order on a page, link text to place and back | no |
 | `src/note-text.ts` | Reads annotations from the text of a note; adds, changes, removes one | no |
 | `src/quote.ts` | Lines to quote, hyphens, escaping, widening to whole words | no |
+| `src/text-lines.ts` | Lines of the text pieces of a selection, for the quote | no |
 | `src/history.ts` | Undo and redo | no |
 | `src/notes.ts` | Which note belongs to a PDF, reading and writing (`vault.process` only), following renames, signal "changed" | yes |
+| `src/host.ts` | The notes' view of the vault: reads a file's text, writes it only through `vault.process` | yes |
+| `src/signal.ts` | A list of listeners for one kind of event (the notes' "changed", a tap on a highlight) | no |
+| `src/queue.ts` | Runs the jobs of the card one after another; a failed job is reported and the next still runs | no |
 | `src/viewer.ts` | The only file that touches the private parts of the PDF view: pages, text layer, selection, events | private |
-| `src/paint.ts` | The layer with highlights, what is under the pointer | DOM |
+| `src/boxes.ts` | Rectangles: lines of pieces joined (not across a column gap), percent of a page, points inside | no |
+| `src/paint.ts` | The layer with the highlights (one group per annotation), underlines, bubbles, what is under the pointer | DOM |
+| `src/bubble.ts` | Where the speech bubbles stand in the margin, side by side when two are at one height | no |
 | `src/bar.ts`, `src/card.ts`, `src/area.ts` | Selection bar, card, area tool | DOM |
-| `src/place.ts`, `src/queue.ts` | Where a card goes beside a highlight, and the queue of the card's jobs | no |
-| `src/notes-shim.ts` | Temporary: `remove` with its way back, and reading all notes in one go, until `src/notes.ts` has them | no |
+| `src/place.ts` | Where a card goes beside a highlight, and how wide it is in its pane | no |
+| `src/touch.ts` | Whether the window is a touch screen (phone, tablet, or a finger as the main pointer) | yes |
+| `src/widen.ts` | Widens a selection to whole words, using the text items of the page | no |
 | `src/panel.ts` | The panel | yes |
-| `src/main.ts` | Wiring, commands, buttons | yes |
+| `src/main.ts` | Wiring, commands, buttons, notices, which tab a note opens in | yes |
 
 The shared types, fixed so that the parts can be built at the same time:
 

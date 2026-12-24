@@ -182,6 +182,10 @@ class Viewer implements PdfViewer {
 }
 
 class Page implements PdfPage {
+  // The items of the last reading, with the elements they were read from. The direction of an item is a computed
+  // style, which is costly to read, so it is read again only when the page's text layer was rendered again.
+  private read: { nodes: HTMLElement[]; items: PageItem[] } | undefined;
+
   constructor(private readonly view: PdfJsPageView) {}
 
   get number(): number {
@@ -197,10 +201,13 @@ class Page implements PdfPage {
   }
 
   items(): PageItem[] {
-    const found = this.view.div.querySelectorAll<HTMLElement>(".textLayerNode");
-    return [...found]
+    const nodes = [...this.view.div.querySelectorAll<HTMLElement>(".textLayerNode")];
+    if (this.read && sameNodes(this.read.nodes, nodes)) return this.read.items;
+    const items = nodes
       .map((el) => ({ index: Number(el.dataset.idx), el, vertical: isVertical(el) }))
       .sort((a, b) => a.index - b.index);
+    this.read = { nodes, items };
+    return items;
   }
 
   toView([left, bottom, right, top]: [number, number, number, number]): Box {
@@ -267,6 +274,10 @@ function partOf(page: PdfPage, range: Range): SelectedPart | undefined {
     selection: [first.index, from, last.index, to],
     lines,
   };
+}
+
+function sameNodes(a: readonly HTMLElement[], b: readonly HTMLElement[]): boolean {
+  return a.length === b.length && a.every((el, i) => el === b[i]);
 }
 
 // A text item turned by the page (a rotated stamp, a vertical heading). Obsidian turns it with a transform.

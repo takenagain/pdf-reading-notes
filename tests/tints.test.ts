@@ -6,7 +6,7 @@ const css = readFileSync(new URL("../styles.css", import.meta.url), "utf8");
 const tints = Object.fromEntries(
   [...css.matchAll(/\.prn-(\w+) \{ --prn-colour: (\d+), (\d+), (\d+); \}/g)].map((m) => [m[1], [Number(m[2]), Number(m[3]), Number(m[4])]]),
 );
-const alpha = Number(/rgba\(var\(--prn-colour\), ([\d.]+)\)/.exec(css)?.[1]);
+const alpha = Number(/\.prn-group \{[^}]*opacity: ([\d.]+)/.exec(css)?.[1]);
 
 // CIEDE2000 colour difference (Sharma, Wu and Dalal, 2005).
 function toLab([r, g, b]: number[]): number[] {
@@ -73,6 +73,37 @@ describe("the highlight tints", () => {
   it("keeps the layer out of its own stacking context, so the multiply blend reaches the page", () => {
     const layer = /\.prn-layer \{([^}]*)\}/.exec(css)?.[1] ?? "";
     expect(layer).not.toMatch(/z-index/);
-    expect(css).toMatch(/\.prn-hl \{[^}]*mix-blend-mode: multiply/);
+    expect(css).toMatch(/\.prn-group \{[^}]*mix-blend-mode: multiply/);
+  });
+});
+
+// The dark theme: Obsidian inverts the page, so the text is light on a dark page. The highlight must keep that text
+// readable under each of the five colours (WCAG contrast of at least 4.5 to 1, the normal text limit).
+describe("the highlights on a dark PDF", () => {
+  const dark = /\.pdf-container\.mod-themed \.prn-group \{([^}]*)\}/.exec(css)?.[1] ?? "";
+  const darkAlpha = Number(/opacity: ([\d.]+)/.exec(dark)?.[1]);
+  const page = [27, 27, 27];
+  const text = [240, 240, 240];
+  const luminance = (c: number[]) => {
+    const [r, g, b] = c.map((v) => {
+      const s = v / 255;
+      return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const contrast = (a: number[], b: number[]) => {
+    const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+    return (hi + 0.05) / (lo + 0.05);
+  };
+
+  it("is a normal blend, not screen, so the colour does not wash the text out", () => {
+    expect(dark).toMatch(/mix-blend-mode: normal/);
+  });
+
+  it("keeps the light text readable under all five colours", () => {
+    for (const [name, tint] of Object.entries(tints)) {
+      const under = tint.map((c, i) => page[i] * (1 - darkAlpha) + c * darkAlpha);
+      expect(contrast(text, under), name).toBeGreaterThanOrEqual(4.5);
+    }
   });
 });

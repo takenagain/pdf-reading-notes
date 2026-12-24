@@ -1,5 +1,5 @@
 import { FileView, Menu, Notice, Plugin, TFile, type TAbstractFile, type WorkspaceLeaf } from "obsidian";
-import { type Annotation, type Colour, type Place, type Written, placeToSub, samePlace } from "./annotation";
+import { type Annotation, type Colour, type Place, type Written, placeToSub, sameAnnotation, samePlace } from "./annotation";
 import { markAreas } from "./area";
 import { SelectionBar, type Pick } from "./bar";
 import { Card } from "./card";
@@ -32,6 +32,20 @@ class Gone extends Error {
   }
 }
 
+// The vault refused to write the comment. The text the reader typed is given back in the notice.
+class Unsaved extends Error {
+  constructor(readonly typed: string) {
+    super("The comment could not be written.");
+  }
+}
+
+// A deletion and its notice: the notice goes away when the deletion is taken back in some other way (Cmd+Z).
+interface Deletion {
+  pdf: string;
+  target: Written;
+  notice: Notice;
+}
+
 const DELETE_UNDO_MS = 8000;
 
 export default class PdfReadingNotes extends Plugin {
@@ -44,6 +58,9 @@ export default class PdfReadingNotes extends Plugin {
   private activePdf: string | undefined; // the PDF of the active tab, or of the last PDF tab
   private flashWanted: { pdf: string; target: Written } | undefined;
   private warnedNoViewer = false;
+  private failure: Notice | undefined; // the notice of the last failed change: a new one replaces it
+  private unsaved = ""; // a comment the vault refused: it stays in the notice of the next failure too
+  private deletion: Deletion | undefined;
 
   async onload(): Promise<void> {
     this.notes = new PdfNotes(new VaultHost(this.app));
@@ -261,6 +278,7 @@ export default class PdfReadingNotes extends Plugin {
     if (!pdf) return;
     const done = undo ? await this.notes.undo(pdf) : await this.notes.redo(pdf);
     if (!done) new Notice(undo ? "Nothing to undo." : "Nothing to redo.");
+    this.hideTakenBack(pdf);
   }
 
   // A selection over a PDF: the colour, or the comment in the last colour. The copy is a link to the place.
@@ -319,7 +337,8 @@ export default class PdfReadingNotes extends Plugin {
     if (!isWritten(tap.annotation)) return;
     const pdf = view.file?.path;
     if (!pdf) return;
-    this.openCard(view, pdf, tap.annotation, false, tap.box);
+    // With a mouse the cursor goes into the comment; on a touch screen the keyboard stays shut until the comment is tapped.
+    this.openCard(view, pdf, tap.annotation, !isTouchScreen(view.containerEl.ownerDocument), tap.box);
     for (const leaf of this.app.workspace.getLeavesOfType(PANEL_VIEW)) (leaf.view as PanelView).reveal(tap.annotation);
   }
 
@@ -331,6 +350,15 @@ export default class PdfReadingNotes extends Plugin {
     this.card.show({ pdf, target, anchor: box, bounds: session.viewer.area(), focus, scroll: session.viewer.el });
   }
 
+  // A deletion that undo took back: its notice has no undo to offer any more.
+  private hideTakenBack(pdf: string): void {
+    const deletion = this.deletion;
+    if (!deletion || deletion.pdf !== pdf) return;
+    if (!this.notes.of(pdf).some((w) => sameAnnotation(w, deletion.target))) return;
+    deletion.notice.hide();
+    this.deletion = undefined;
+  }
+
   // The annotation as the note holds it now: a change may have given it an id, or moved it.
   private fresh(pdf: string, target: Written): Written {
     return (
@@ -340,7 +368,14 @@ export default class PdfReadingNotes extends Plugin {
   }
 
   private async commentOf(pdf: string, target: Written, text: string): Promise<Written | undefined> {
-    if (!(await this.notes.comment(pdf, this.fresh(pdf, target), text))) throw new Gone(text);
+    let saved: boolean;
+    try {
+      saved = await this.notes.comment(pdf, this.fresh(pdf, target), text);
+    } catch {
+      throw new Unsaved(text);
+    }
+    if (!saved) throw new Gone(text);
+    this.unsaved = "";
     return this.fresh(pdf, target);
   }
 
@@ -351,13 +386,18 @@ export default class PdfReadingNotes extends Plugin {
 
   // The notice takes back exactly this deletion, through the function that the removal gives.
   private async removeOf(pdf: string, target: Written): Promise<void> {
-    const takeBack = await this.notes.remove(pdf, this.fresh(pdf, target));
+    const fresh = this.fresh(pdf, target);
+    const takeBack = await this.notes.remove(pdf, fresh);
     if (!takeBack) throw new Gone();
-    notify("Annotation deleted.", "Undo", () =>
+    this.deletion?.notice.hide();
+    const notice = notify("Annotation deleted.", "Undo", () =>
       this.run(async () => {
         if (!(await takeBack())) new Notice("Nothing to undo.");
+        this.deletion = undefined;
+        notice.hide();
       }),
     );
+    this.deletion = { pdf, target: fresh, notice };
   }
 
   private async copyLinkOf(pdf: string, target: Written): Promise<void> {
@@ -385,7 +425,7 @@ export default class PdfReadingNotes extends Plugin {
 
   private async openBlock(target: Written): Promise<void> {
     const path = this.notes.currentPath(target.note);
-    await this.app.workspace.openLinkText(target.id !== "" ? `${path}#^${target.id}` : path, "", false);
+    await this.showNote(path, target.id !== "" ? `${path}#^${target.id}` : path);
   }
 
   private async openPdfNote(pdf: string): Promise<void> {
@@ -394,7 +434,19 @@ export default class PdfReadingNotes extends Plugin {
       new Notice("This PDF has no notes yet.");
       return;
     }
-    await this.app.workspace.openLinkText(note, "", false);
+    await this.showNote(this.notes.currentPath(note), note);
+  }
+
+  // A note opens in the tab where it is shown already, else in a new tab. Its PDF's tab is never taken.
+  private async showNote(path: string, link: string): Promise<void> {
+    const open = this.app.workspace.getLeavesOfType("markdown").find((leaf) => (leaf.view as FileView).file?.path === path);
+    if (!open) {
+      await this.app.workspace.openLinkText(link, "", "tab");
+      return;
+    }
+    await this.app.workspace.revealLeaf(open);
+    this.app.workspace.setActiveLeaf(open, { focus: true });
+    await this.app.workspace.openLinkText(link, "", false);
   }
 
   // Goes to the place of an annotation in its PDF, and shows the highlight there for a moment.
@@ -493,15 +545,29 @@ export default class PdfReadingNotes extends Plugin {
     pending.catch((error: unknown) => this.failed(error));
   }
 
-  // What a change that did not happen shows. A comment that was typed is given back in the notice.
+  // What a change that did not happen shows. A comment that was typed is given back in the notice. A new failure
+  // replaces the notice of the last one, so a card whose jobs all fail shows one notice, not three.
   private failed(error: unknown): void {
-    if (error instanceof Gone) {
-      const typed = error.typed.trim() === "" ? "" : ` The comment was not saved. Your text: "${error.typed.slice(0, 400)}"`;
-      new Notice(`This annotation is gone from its note.${typed}`, 20000);
+    if (error instanceof Gone || error instanceof Unsaved) {
+      if (error.typed.trim() !== "") this.unsaved = error.typed;
+      const head = error instanceof Gone ? "This annotation is gone from its note." : "The change could not be saved.";
+      this.showFailure(`${head}${this.givenBack()}`, 20000);
       return;
     }
     console.error("PDF Reading Notes:", error);
-    new Notice("The change could not be saved. The note may be read-only, or another program may have changed it.", 12000);
+    // A later change that fails (a colour, say) keeps the comment the vault refused, so the notice does not lose it.
+    this.showFailure(`The change could not be saved. The note may be read-only, or another program may have changed it.${this.givenBack()}`, 12000);
+  }
+
+  private showFailure(message: string, ms: number): void {
+    this.failure?.hide();
+    this.failure = new Notice(message, ms);
+  }
+
+  // The comment the vault refused, in the words of the notice.
+  private givenBack(): string {
+    if (this.unsaved.trim() === "") return "";
+    return ` The comment was not saved. Your text: "${this.unsaved.slice(0, 400)}"`;
   }
 
   private noticeNoViewer(): void {
@@ -572,7 +638,7 @@ function edgeBox(view: FileView): Box {
 }
 
 // A notice with one button, for the undo after a deletion.
-function notify(message: string, label: string, onClick: () => void): void {
+function notify(message: string, label: string, onClick: () => void): Notice {
   const fragment = document.createDocumentFragment();
   fragment.append(`${message} `);
   const button = document.createElement("button");
@@ -580,7 +646,7 @@ function notify(message: string, label: string, onClick: () => void): void {
   button.textContent = label;
   button.addEventListener("click", onClick);
   fragment.append(button);
-  new Notice(fragment, DELETE_UNDO_MS);
+  return new Notice(fragment, DELETE_UNDO_MS);
 }
 
 function typingNow(): boolean {

@@ -23,16 +23,25 @@ export function union(a: Box, b: Box): Box {
   };
 }
 
-// Boxes of one text line become one band. Overlapping pieces would paint darker otherwise.
+// Boxes of one text line become one band. Overlapping pieces would paint darker otherwise. A piece is joined only
+// when the gap to the band is small: the two columns of a page share their heights, and a band over the gap between
+// them would paint the blank between the columns.
 export function joinLines(boxes: readonly Box[]): Box[] {
   const lines: Box[] = [];
   for (const box of boxes) {
     if (box.right <= box.left || box.bottom <= box.top) continue;
-    const i = lines.findIndex((line) => onOneLine(line, box));
+    const i = lines.findIndex((line) => onOneLine(line, box) && gapOf(line, box) < JOIN_GAP_LINES * Math.max(line.bottom - line.top, box.bottom - box.top));
     if (i < 0) lines.push({ ...box });
     else lines[i] = union(lines[i], box);
   }
   return lines.sort((a, b) => a.top - b.top || a.left - b.left);
+}
+
+const JOIN_GAP_LINES = 1.5; // the largest gap between two pieces of one line, in line heights
+
+// The blank between two boxes side by side; zero when they touch or overlap.
+function gapOf(a: Box, b: Box): number {
+  return Math.max(0, Math.max(a.left, b.left) - Math.min(a.right, b.right));
 }
 
 export function inPercent(box: Box, page: { width: number; height: number }): Box {
