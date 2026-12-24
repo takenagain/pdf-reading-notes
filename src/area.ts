@@ -1,4 +1,4 @@
-import { relativeTo, type Box } from "./boxes";
+import { contains, relativeTo, type Box } from "./boxes";
 import type { PdfPage, PdfViewer } from "./viewer";
 
 const DRAG_PX = 4; // less than this is a click, which ends the tool
@@ -9,7 +9,7 @@ export function markAreas(viewer: PdfViewer, onArea: (page: PdfPage, rect: [numb
   const doc = viewer.el.doc;
   const cover = doc.body.createDiv({ cls: "prn-area-cover" });
   const shown = cover.createDiv({ cls: "prn-area-box" });
-  let start: { x: number; y: number; page: PdfPage; frame: DOMRect } | undefined;
+  let start: { x: number; y: number; page: PdfPage; frame: Box } | undefined;
 
   const end = (): void => {
     cover.removeEventListener("pointerdown", down);
@@ -26,7 +26,7 @@ export function markAreas(viewer: PdfViewer, onArea: (page: PdfPage, rect: [numb
   const down = (event: PointerEvent): void => {
     const page = pageAt(viewer, event.clientX, event.clientY);
     if (!page) return;
-    start = { x: event.clientX, y: event.clientY, page, frame: page.el.getBoundingClientRect() };
+    start = { x: event.clientX, y: event.clientY, page, frame: page.frame() };
     cover.setPointerCapture(event.pointerId);
   };
   const move = (event: PointerEvent): void => {
@@ -57,13 +57,10 @@ export function markAreas(viewer: PdfViewer, onArea: (page: PdfPage, rect: [numb
 }
 
 function pageAt(viewer: PdfViewer, x: number, y: number): PdfPage | undefined {
-  return viewer.pages().find((page) => {
-    const r = page.el.getBoundingClientRect();
-    return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
-  });
+  return viewer.pages().find((page) => contains(page.frame(), x, y));
 }
 
-function clamp(frame: DOMRect, x: number, y: number): { x: number; y: number } {
+function clamp(frame: Box, x: number, y: number): { x: number; y: number } {
   return {
     x: Math.min(Math.max(x, frame.left), frame.right),
     y: Math.min(Math.max(y, frame.top), frame.bottom),

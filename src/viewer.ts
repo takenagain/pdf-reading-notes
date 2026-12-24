@@ -49,6 +49,7 @@ export interface PdfPage {
   items(): HTMLElement[]; // text items, by their index
   toView(rect: [left: number, bottom: number, right: number, top: number]): Box; // PDF units to CSS pixels of the page
   toPdf(box: Box): [left: number, bottom: number, right: number, top: number]; // the other way round
+  frame(): Box; // the page inside its border, on the screen: where the marks of the page are put
 }
 
 // The text selected on one page, with Obsidian's own numbers for it, and the lines of its text.
@@ -187,6 +188,20 @@ class Page implements PdfPage {
   toView([left, bottom, right, top]: [number, number, number, number]): Box {
     const [x1, y1, x2, y2] = this.view.viewport.convertToViewportRectangle([left, bottom, right, top]);
     return { left: Math.min(x1, x2), top: Math.min(y1, y2), right: Math.max(x1, x2), bottom: Math.max(y1, y2) };
+  }
+
+  frame(): Box {
+    const div = this.view.div;
+    const box = div.getBoundingClientRect();
+    const style = div.ownerDocument.defaultView?.getComputedStyle(div);
+    // The marks are placed inside the border, so the border must not count.
+    const side = (name: string): number => parseFloat(style?.getPropertyValue(`border-${name}-width`) ?? "") || 0;
+    return {
+      left: box.left + side("left"),
+      top: box.top + side("top"),
+      right: box.right - side("right"),
+      bottom: box.bottom - side("bottom"),
+    };
   }
 
   toPdf(box: Box): [number, number, number, number] {

@@ -3,6 +3,14 @@ import { area, contains, inPercent, joinLines, relativeTo, type Box } from "./bo
 import { Signal } from "./signal";
 import type { PdfPage, PdfViewer } from "./viewer";
 
+// One mark on a page: a line of a selection, an area, or the note on the page. Boxes are in percent.
+interface Mark {
+  annotation: Annotation;
+  kind: string;
+  box?: Box;
+  dot: boolean; // a small dot at the end, for a comment
+}
+
 // A click on a highlight: the annotation, and where its mark is on the screen.
 export interface Tap {
   annotation: Annotation;
@@ -38,31 +46,41 @@ export class Painter {
   private paint(page: PdfPage): void {
     const layer = layerOf(page);
     layer.replaceChildren();
-    const frame = page.el.getBoundingClientRect();
-    if (frame.width === 0 || frame.height === 0) return;
-    const size = { width: frame.width, height: frame.height };
+    const frame = page.frame();
+    const size = { width: frame.right - frame.left, height: frame.bottom - frame.top };
+    if (size.width === 0 || size.height === 0) return;
 
+    // All the measuring first, then all the writing: a write between two reads makes the browser lay out again.
+    const items = new Map(page.items().map((item) => [Number(item.dataset.idx), item]));
+    const marks: Mark[] = [];
     for (const annotation of this.annotations) {
       if (annotation.place.page !== page.number) continue;
       const { selection, rect } = annotation.place;
       const hasComment = annotation.comment !== "";
       if (selection) {
-        const lines = joinLines(selectionBoxes(page, selection).map((box) => relativeTo(box, frame)));
+        const lines = joinLines(selectionBoxes(items, selection).map((box) => relativeTo(box, frame)));
         lines.forEach((line, i) => {
-          const last = i === lines.length - 1;
-          this.add(layer, annotation, "prn-hl", inPercent(line, size), last && hasComment);
+          const dot = i === lines.length - 1 && hasComment;
+          marks.push({ annotation, kind: "prn-hl", box: inPercent(line, size), dot });
         });
       } else if (rect) {
-        this.add(layer, annotation, "prn-area", inPercent(page.toView(rect), size), hasComment);
+        marks.push({ annotation, kind: "prn-area", box: inPercent(page.toView(rect), size), dot: hasComment });
       } else {
-        this.add(layer, annotation, "prn-mark", undefined, false);
+        marks.push({ annotation, kind: "prn-mark", dot: false });
       }
     }
+
+    const fragment = layer.ownerDocument.createDocumentFragment();
+    for (const mark of marks) fragment.append(...this.elementsOf(mark));
+    layer.append(fragment);
   }
 
-  private add(layer: HTMLElement, annotation: Annotation, kind: string, box: Box | undefined, dot: boolean): void {
-    const el = layer.createDiv({ cls: `prn-hit ${kind} prn-${annotation.colour}` });
+  private elementsOf({ annotation, kind, box, dot }: Mark): HTMLElement[] {
+    const doc = this.viewer.el.ownerDocument;
+    const el = doc.createElement("div");
+    el.className = `prn-hit ${kind} prn-${annotation.colour}`;
     this.owner.set(el, annotation);
+    const out = [el];
     if (box) {
       el.style.left = `${box.left}%`;
       el.style.top = `${box.top}%`;
@@ -70,10 +88,13 @@ export class Painter {
       el.style.height = `${box.bottom - box.top}%`;
     }
     if (box && dot) {
-      const mark = layer.createDiv({ cls: `prn-dot prn-${annotation.colour}` });
+      const mark = doc.createElement("div");
+      mark.className = `prn-dot prn-${annotation.colour}`;
       mark.style.left = `${box.right}%`;
       mark.style.top = `${(box.top + box.bottom) / 2}%`;
+      out.push(mark);
     }
+    return out;
   }
 
   // The highlight under the pointer with the smallest area, so the inner one of two is the one taken.
@@ -92,15 +113,19 @@ export class Painter {
 }
 
 function layerOf(page: PdfPage): HTMLElement {
-  return page.el.querySelector<HTMLElement>(":scope > .prn-layer") ?? page.el.createDiv({ cls: "prn-layer" });
+  const found = page.el.querySelector<HTMLElement>(":scope > .prn-layer");
+  if (found) return found;
+  const layer = page.el.ownerDocument.createElement("div");
+  layer.className = "prn-layer";
+  page.el.append(layer);
+  return layer;
 }
 
 // Client rectangles of the selected text, from the first item and offset to the last one.
 function selectionBoxes(
-  page: PdfPage,
+  items: Map<number, HTMLElement>,
   [first, firstOffset, last, lastOffset]: [number, number, number, number],
 ): Box[] {
-  const items = new Map(page.items().map((item) => [Number(item.dataset.idx), item]));
   const from = items.get(first);
   const to = items.get(last);
   if (!from || !to) return [];
