@@ -3,7 +3,7 @@ import { widenToWords } from "./quote";
 
 type Selection = NonNullable<Place["selection"]>;
 
-export interface WidenedPart {
+interface WidenedPart {
   selection: Selection;
   lines: string[];
 }

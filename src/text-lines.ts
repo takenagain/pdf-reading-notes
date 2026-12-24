@@ -1,6 +1,6 @@
 import { onOneLine, union, type Box } from "./boxes";
 
-export interface Piece {
+interface Piece {
   text: string;
   box: Box;
 }
