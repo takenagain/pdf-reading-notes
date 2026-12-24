@@ -22,7 +22,8 @@ export class PanelView extends ItemView {
   private selected: Written | undefined;
   private unlisten: (() => void) | undefined;
   private editing = false;
-  private waiting = false; // a change came while a comment was being edited
+  private waiting = false; // a change came while a comment was being edited, or while the pointer was down
+  private pressing = false; // the pointer is down: a click is on its way, and the button it lands on must stay
 
   constructor(
     leaf: WorkspaceLeaf,
@@ -47,6 +48,12 @@ export class PanelView extends ItemView {
     this.unlisten = this.host.notes.changed.on((pdf) => {
       if (pdf === this.host.pdf()) this.refresh();
     });
+    // A comment that is saved on the press of another button rebuilds the rows while the pointer is down. The button
+    // under the pointer is then replaced before its click, and the first click does nothing. So the rows wait for the release.
+    const doc = this.contentEl.ownerDocument;
+    this.registerDomEvent(this.contentEl, "pointerdown", () => (this.pressing = true));
+    this.registerDomEvent(doc, "pointerup", () => this.released());
+    this.registerDomEvent(doc, "pointercancel", () => this.released());
     this.refresh();
   }
 
@@ -57,11 +64,19 @@ export class PanelView extends ItemView {
 
   // Rebuilds the list. A comment being edited is not taken away: the list is rebuilt when the edit ends.
   refresh(): void {
-    if (this.editing) {
+    if (this.editing || this.pressing) {
       this.waiting = true;
       return;
     }
     this.render();
+  }
+
+  // The pointer is up: the click has been handled, so the rows can be rebuilt. A little later, so the click is over.
+  private released(): void {
+    this.pressing = false;
+    if (!this.waiting || this.editing) return;
+    this.waiting = false;
+    setTimeout(() => this.refresh(), 200);
   }
 
   // Marks the row of an annotation that was clicked in the PDF, and shows it.
