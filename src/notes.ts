@@ -250,7 +250,9 @@ export class PdfNotes {
   // Takes back one change that the caller undid itself, with its own edit on the note as it is now.
   private async takeBack(pdf: string, step: Change): Promise<boolean> {
     if (!this.historyOf(pdf).undone(step)) return false;
-    return this.finish(pdf, await this.apply(step, true));
+    const status = await this.apply(step, true);
+    if (status === "done") this.changed.emit(this.currentPdf(pdf));
+    return status === "done";
   }
 
   async undo(pdf: string): Promise<boolean> {
