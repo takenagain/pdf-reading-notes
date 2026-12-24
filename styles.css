@@ -11,19 +11,27 @@
 .prn-layer { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
 .prn-hl { position: absolute; background: rgba(var(--prn-colour), 0.4); mix-blend-mode: multiply; border-radius: 2px; }
 .prn-area { position: absolute; border: 1.5px solid rgb(var(--prn-colour)); }
-.prn-mark { position: absolute; left: -18px; top: 0; width: 12px; height: 12px; border-radius: 3px; background: rgb(var(--prn-colour)); pointer-events: auto; cursor: pointer; }
+.prn-mark { position: absolute; left: 4px; top: 4px; width: 12px; height: 12px; border-radius: 3px; background: rgb(var(--prn-colour)); pointer-events: auto; cursor: pointer; }
 .prn-dot { position: absolute; width: 6px; height: 6px; border-radius: 50%; background: rgb(var(--prn-colour)); transform: translate(-50%, -50%); }
 
 /* A page with a dark theme is inverted by Obsidian: multiply would vanish, so screen is used there. */
 .pdf-container.mod-themed .prn-hl { mix-blend-mode: screen; opacity: 0.75; }
 
 /* The selection bar: above the selection, or at the lower edge of the view on a touch screen. */
-.prn-bar { position: fixed; z-index: 1000; display: none; align-items: center; gap: 6px; padding: 6px 8px; border-radius: var(--radius-m); background: var(--background-primary); border: 1px solid var(--background-modifier-border); box-shadow: var(--shadow-s); }
+/* The bar wraps into two rows on a narrow screen, so it never runs off the edge. A press on it does not select its labels or open the
+   system menu. */
+.prn-bar { position: fixed; z-index: 1000; display: none; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px; max-width: calc(100vw - 16px); padding: 6px 8px; border-radius: var(--radius-m); background: var(--background-primary); border: 1px solid var(--background-modifier-border); box-shadow: var(--shadow-s); -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 .prn-bar.is-shown { display: flex; }
 .prn-bar button { min-height: 28px; padding: 2px 8px; font-size: var(--font-ui-small); }
 .prn-bar .prn-swatch { width: 26px; min-width: 26px; height: 26px; min-height: 26px; padding: 0; border-radius: 50%; border: 1px solid var(--background-modifier-border); background: rgb(var(--prn-colour)); }
 .prn-bar-touch button { min-height: 44px; }
 .prn-bar-touch .prn-swatch { width: 44px; min-width: 44px; height: 44px; min-height: 44px; }
+
+/* iOS zooms the page into a text field whose font is under 16px, and then the field and the page move. The fields of the
+   card and the panel are 16px on a touch screen. Touch targets are at least 44px there too. */
+body.is-mobile .prn-card-text, body.is-mobile .prn-row-input { font-size: 16px; }
+body.is-mobile button.prn-row-menu, body.is-mobile .prn-panel-head button, body.is-mobile .prn-card-actions button { min-width: 44px; min-height: 44px; }
+body.is-mobile .prn-notice-action { min-width: 44px; min-height: 44px; }
 
 /* Mark an area: a cover over the window while the tool runs, and the rectangle that is dragged. */
 .prn-area-cover { position: fixed; inset: 0; z-index: 999; cursor: crosshair; touch-action: none; }

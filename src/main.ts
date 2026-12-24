@@ -506,6 +506,7 @@ function notify(message: string, label: string, run: () => void): void {
   const fragment = document.createDocumentFragment();
   fragment.append(`${message} `);
   const button = document.createElement("button");
+  button.className = "prn-notice-action";
   button.textContent = label;
   button.addEventListener("click", run);
   fragment.append(button);
