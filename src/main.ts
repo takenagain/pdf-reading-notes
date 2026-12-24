@@ -555,7 +555,8 @@ export default class PdfReadingNotes extends Plugin {
       return;
     }
     console.error("PDF Reading Notes:", error);
-    this.showFailure("The change could not be saved. The note may be read-only, or another program may have changed it.", 12000);
+    // A later change that fails (a colour, say) keeps the comment the vault refused, so the notice does not lose it.
+    this.showFailure(`The change could not be saved. The note may be read-only, or another program may have changed it.${this.givenBack()}`, 12000);
   }
 
   private showFailure(message: string, ms: number): void {
