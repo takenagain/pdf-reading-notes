@@ -29,3 +29,46 @@
 .prn-area-cover { position: fixed; inset: 0; z-index: 999; cursor: crosshair; touch-action: none; }
 .prn-area-box { position: fixed; display: none; pointer-events: none; border: 2px dashed var(--interactive-accent); background: var(--interactive-accent-translucent); }
 .prn-area-box.is-shown { display: block; }
+
+/* A swatch of a colour, in the bar, the card and the panel's menu. */
+/* button.prn-swatch: Obsidian styles every button with a selector that outranks a plain class. */
+button.prn-swatch { width: 22px; min-width: 22px; height: 22px; min-height: 22px; padding: 0; border-radius: 50%; border: 1px solid var(--background-modifier-border); background: rgb(var(--prn-colour)); }
+button.prn-swatch.is-current { box-shadow: 0 0 0 2px var(--background-primary), 0 0 0 4px rgb(var(--prn-colour)); }
+
+/* A jump shows the highlight it went to: it pulses for a moment. */
+.prn-hit.prn-flash { animation: prn-pulse 0.4s ease-in-out 4; }
+@keyframes prn-pulse { 50% { box-shadow: 0 0 0 4px rgb(var(--prn-colour)); } }
+
+/* The card: beside a highlight, or a sheet at the lower edge on a phone. */
+.prn-card { position: fixed; z-index: 1001; width: 260px; padding: 8px; display: flex; flex-direction: column; gap: 8px; border-radius: var(--radius-m); background: var(--background-primary); border: 1px solid var(--background-modifier-border); box-shadow: var(--shadow-s); }
+.prn-card-text { width: 100%; min-height: 64px; resize: vertical; font-size: var(--font-ui-small); }
+.prn-card-colours, .prn-card-actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.prn-card-actions button { min-height: 28px; padding: 2px 8px; font-size: var(--font-ui-small); }
+.prn-card-sheet { left: 0 !important; right: 0; top: auto !important; bottom: 0; width: auto; padding: 12px; border-radius: var(--radius-m) var(--radius-m) 0 0; }
+.prn-card-sheet .prn-swatch, .prn-card-sheet button { min-width: 44px; min-height: 44px; }
+.prn-card-sheet .prn-swatch { width: 44px; height: 44px; }
+
+/* The panel PDF notes: the annotations by page, each with its colour on the left edge. */
+.prn-panel { padding: 8px 12px; }
+.prn-panel-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding-bottom: 8px; border-bottom: 1px solid var(--background-modifier-border); }
+.prn-panel-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--font-semibold); }
+.prn-panel-count { color: var(--text-muted); font-size: var(--font-ui-small); }
+.prn-panel-page { margin-top: 12px; color: var(--text-muted); font-size: var(--font-ui-smaller); text-transform: uppercase; letter-spacing: 0.04em; }
+.prn-panel-empty { padding: 16px 0; color: var(--text-muted); }
+.prn-row { position: relative; margin: 6px 0; padding: 6px 8px 8px 12px; border-radius: var(--radius-s); border: 1px solid var(--background-modifier-border); }
+.prn-row::before { content: ""; position: absolute; left: 0; top: 6px; bottom: 6px; width: 3px; border-radius: 2px; background: rgb(var(--prn-colour)); }
+.prn-row.is-selected { background: var(--background-modifier-hover); }
+button.prn-row-menu { position: absolute; top: 2px; right: 2px; min-width: 28px; min-height: 28px; padding: 0 6px; background: none; border: none; box-shadow: none; color: var(--text-muted); }
+.prn-row-quote { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; cursor: pointer; padding-right: 24px; font-size: var(--font-ui-small); line-height: var(--line-height-normal); }
+.prn-row-comment { margin-top: 4px; white-space: pre-wrap; }
+.prn-row-comment.is-empty { color: var(--text-faint); font-style: italic; }
+.prn-row-input { width: 100%; min-height: 56px; font-size: var(--font-ui-small); }
+
+/* A callout of type pdf is a highlight: its icon, and its colour from the word after the type. Obsidian mixes this
+   colour with color-mix(), so it is a full colour value here, not the bare numbers of the classes above. */
+.callout[data-callout="pdf"] { --callout-icon: lucide-highlighter; --callout-color: rgb(255, 204, 0); }
+.callout[data-callout="pdf"][data-callout-metadata="green"] { --callout-color: rgb(60, 170, 80); }
+.callout[data-callout="pdf"][data-callout-metadata="blue"] { --callout-color: rgb(50, 120, 230); }
+.callout[data-callout="pdf"][data-callout-metadata="red"] { --callout-color: rgb(230, 70, 70); }
+.callout[data-callout="pdf"][data-callout-metadata="purple"] { --callout-color: rgb(150, 80, 210); }
+.callout[data-callout="pdf"] blockquote { border-inline-start-color: var(--callout-color); }
