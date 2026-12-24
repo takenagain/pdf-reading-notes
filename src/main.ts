@@ -1,0 +1,518 @@
+import { FileView, Menu, Notice, Plugin, TFile, type TAbstractFile, type WorkspaceLeaf } from "obsidian";
+import { type Annotation, type Colour, type Place, type Written, placeToSub, samePlace } from "./annotation";
+import { markAreas } from "./area";
+import { SelectionBar, type Pick } from "./bar";
+import { Card } from "./card";
+import { type Box, onOneLine } from "./boxes";
+import { VaultHost } from "./host";
+import { type NewAnnotation, PdfNotes } from "./notes";
+import { PANEL_VIEW, PanelView, type PanelHost } from "./panel";
+import { Painter, type Tap } from "./paint";
+import { hyphenWords, quoteFromLines } from "./quote";
+import { textLines } from "./text-lines";
+import { type PdfPage, type PdfViewer, type SelectedPart, viewerOf } from "./viewer";
+import { widenPart } from "./widen";
+
+// The highlights of one open PDF tab: what paints them, and the bar of its selection.
+interface Session {
+  view: FileView;
+  viewer: PdfViewer;
+  pdf: string; // the PDF the notes were loaded for
+  painter: Painter;
+  bar: SelectionBar;
+  stopArea?: () => void;
+}
+
+const DELETE_UNDO_MS = 8000;
+
+export default class PdfReadingNotes extends Plugin {
+  notes!: PdfNotes;
+  private card!: Card;
+  private cardView: FileView | undefined;
+  private readonly sessions = new Map<FileView, Session>();
+  private readonly headed = new WeakSet<FileView>();
+  private lastColour: Colour = "yellow";
+  private activePdf: string | undefined; // the PDF of the active tab, or of the last PDF tab
+  private flashWanted: { pdf: string; target: Written } | undefined;
+  private warnedNoViewer = false;
+
+  async onload(): Promise<void> {
+    this.notes = new PdfNotes(new VaultHost(this.app));
+    this.card = new Card({
+      comment: (pdf, target, text) => this.commentOf(pdf, target, text),
+      colour: (pdf, target, colour) => this.recolourOf(pdf, target, colour),
+      copy: (pdf, target) => this.copyLinkOf(pdf, target),
+      openNote: (_pdf, target) => this.openBlock(target),
+      remove: (pdf, target) => this.removeOf(pdf, target),
+    });
+    this.register(this.notes.changed.on((pdf) => this.repaint(pdf)));
+    this.registerView(PANEL_VIEW, (leaf) => new PanelView(leaf, this.panelHost()));
+    this.addCommands();
+
+    const workspace = this.app.workspace;
+    this.registerEvent(workspace.on("active-leaf-change", () => this.sync()));
+    this.registerEvent(workspace.on("file-open", () => this.sync()));
+    this.registerEvent(workspace.on("layout-change", () => this.sync()));
+    this.registerEvent(workspace.on("file-menu", (menu, file) => this.fileMenu(menu, file)));
+    // A note that appears (sync, or a copy made outside) is read at once; its properties follow from the cache.
+    this.registerEvent(this.app.vault.on("create", (file) => this.created(file)));
+    this.registerEvent(this.app.vault.on("delete", (file) => this.deleted(file)));
+    this.registerEvent(this.app.vault.on("rename", (file, from) => this.renamed(file, from)));
+    // The metadata cache, not the file event: a note's properties are read from the cache, which is updated after the file.
+    this.registerEvent(this.app.metadataCache.on("changed", (file) => this.edited(file)));
+    this.app.workspace.onLayoutReady(() => {
+      void this.loadAll();
+      this.sync();
+    });
+  }
+
+  onunload(): void {
+    for (const session of this.sessions.values()) this.dispose(session);
+    this.sessions.clear();
+    this.card.close();
+  }
+
+  // Attaches to every PDF tab, and sees which PDF is the active one.
+  private sync(): void {
+    const views = new Set<FileView>();
+    for (const leaf of this.app.workspace.getLeavesOfType("pdf")) {
+      const view = leaf.view as FileView;
+      // A tab that Obsidian has not loaded yet is a placeholder without the view's methods.
+      if (typeof view.addAction !== "function") continue;
+      views.add(view);
+      this.addHeaderButtons(view);
+      void this.attach(view);
+    }
+    for (const [view, session] of this.sessions) {
+      if (views.has(view)) continue;
+      this.dispose(session);
+      this.sessions.delete(view);
+    }
+    const active = this.app.workspace.getActiveViewOfType(FileView);
+    if (active?.getViewType() === "pdf" && active.file && active.file.path !== this.activePdf) {
+      this.activePdf = active.file.path;
+      this.refreshPanels();
+    }
+  }
+
+  // A PDF tab gets its highlights and bar once its viewer is ready. A file opened in the same tab keeps the viewer.
+  // The check and the store after the await have no await between them, so two attaches of one tab do not both make a session.
+  private async attach(view: FileView): Promise<void> {
+    if (!view.file) return;
+    const viewer = await viewerOf(view);
+    if (!viewer) {
+      this.noticeNoViewer();
+      return;
+    }
+    const pdf = view.file?.path;
+    if (!pdf) return;
+    const known = this.sessions.get(view);
+    if (known?.viewer === viewer) {
+      if (known.pdf === pdf) return;
+      known.pdf = pdf;
+    } else {
+      if (known) this.dispose(known);
+      this.sessions.set(view, this.makeSession(view, viewer, pdf));
+    }
+    await this.notes.load(pdf);
+    this.repaint(pdf);
+    this.flushFlash();
+  }
+
+  private makeSession(view: FileView, viewer: PdfViewer, pdf: string): Session {
+    const painter = new Painter(viewer);
+    const bar = new SelectionBar(viewer, {
+      pick: (pick, parts) => void this.pick(view, pick, parts),
+      dragOnScan: () => this.noticeScan(),
+    });
+    painter.taps.on((tap) => this.tapped(view, tap));
+    return { view, viewer, pdf, painter, bar };
+  }
+
+  private dispose(session: Session): void {
+    session.painter.destroy();
+    session.bar.destroy();
+    session.stopArea?.();
+    if (this.cardView === session.view) this.card.close();
+  }
+
+  private repaint(pdf: string): void {
+    for (const session of this.sessions.values()) {
+      if (session.pdf === pdf) session.painter.set(this.notes.of(pdf));
+    }
+    this.flushFlash();
+  }
+
+  private refreshPanels(): void {
+    for (const leaf of this.app.workspace.getLeavesOfType(PANEL_VIEW)) (leaf.view as PanelView).refresh();
+  }
+
+  private addHeaderButtons(view: FileView): void {
+    if (this.headed.has(view)) return;
+    this.headed.add(view);
+    const add = (icon: string, title: string, run: () => void): void => {
+      const el = view.addAction(icon, title, run);
+      this.register(() => el.remove());
+    };
+    add("list", "Notes of this PDF", () => void this.openPanel());
+    add("scan", "Mark an area", () => this.startArea(view));
+    add("sticky-note", "Note on this page", () => this.notePage(view));
+  }
+
+  private addCommands(): void {
+    const activePdf = (): FileView | undefined => {
+      const view = this.app.workspace.getActiveViewOfType(FileView);
+      return view?.getViewType() === "pdf" && view.file ? view : undefined;
+    };
+    const withSelection = (checking: boolean, pick: Pick): boolean => {
+      const view = activePdf();
+      const session = view ? this.sessions.get(view) : undefined;
+      if (!view || !session?.viewer.selection()) return false;
+      if (!checking) void this.pick(view, pick, session.viewer.selected());
+      return true;
+    };
+    this.addCommand({
+      id: "highlight-selection",
+      name: "Highlight the selected text",
+      checkCallback: (checking) => withSelection(checking, this.lastColour),
+    });
+    this.addCommand({
+      id: "comment-selection",
+      name: "Comment on the selected text",
+      checkCallback: (checking) => withSelection(checking, "comment"),
+    });
+    this.addCommand({
+      id: "mark-area",
+      name: "Mark an area",
+      checkCallback: (checking) => {
+        const view = activePdf();
+        if (!view || !this.sessions.has(view)) return false;
+        if (!checking) this.startArea(view);
+        return true;
+      },
+    });
+    this.addCommand({
+      id: "note-on-page",
+      name: "Note on this page",
+      checkCallback: (checking) => {
+        const view = activePdf();
+        if (!view || !this.sessions.has(view)) return false;
+        if (!checking) this.notePage(view);
+        return true;
+      },
+    });
+    this.addCommand({
+      id: "open-notes",
+      name: "Open the notes of this PDF",
+      checkCallback: (checking) => {
+        const pdf = activePdf()?.file?.path;
+        if (!pdf || this.notes.noteOf(pdf) === undefined) return false;
+        if (!checking) void this.openPdfNote(pdf);
+        return true;
+      },
+    });
+    this.addCommand({
+      id: "open-panel",
+      name: "Open the panel of PDF notes",
+      callback: () => void this.openPanel(),
+    });
+    this.addCommand({
+      id: "undo",
+      name: "Undo",
+      hotkeys: [{ modifiers: ["Mod"], key: "z" }],
+      checkCallback: (checking) => this.stepCommand(checking, true, activePdf),
+    });
+    this.addCommand({
+      id: "redo",
+      name: "Redo",
+      hotkeys: [{ modifiers: ["Mod", "Shift"], key: "z" }],
+      checkCallback: (checking) => this.stepCommand(checking, false, activePdf),
+    });
+  }
+
+  // Undo and redo while the PDF tab is active and no text field has the focus, so typing keeps its own undo.
+  private stepCommand(checking: boolean, undo: boolean, activePdf: () => FileView | undefined): boolean {
+    const view = activePdf();
+    if (!view || typingNow()) return false;
+    if (!checking) void this.step(view, undo);
+    return true;
+  }
+
+  private async step(view: FileView, undo: boolean): Promise<void> {
+    const pdf = view.file?.path;
+    if (!pdf) return;
+    const done = undo ? await this.notes.undo(pdf) : await this.notes.redo(pdf);
+    if (!done) new Notice(undo ? "Nothing to undo." : "Nothing to redo.");
+  }
+
+  // A selection over a PDF: the colour, or the comment in the last colour. The copy is a link to the place.
+  private async pick(view: FileView, pick: Pick, parts: SelectedPart[]): Promise<void> {
+    const pdf = view.file?.path;
+    if (!pdf || parts.length === 0) return;
+    if (pick === "copy") {
+      const links = itemsOf(parts, this.lastColour).map((item) => {
+        const block = this.notes.of(pdf).find((w) => samePlace(w.place, item.place));
+        return this.linkFor(pdf, item.place, block);
+      });
+      await this.copy(links.join("\n"));
+      return;
+    }
+    const colour = pick === "comment" ? this.lastColour : pick;
+    this.lastColour = colour;
+    const written = await this.add(view, itemsOf(parts, colour));
+    if (pick === "comment" && written[0]) this.openCard(view, pdf, written[0], true);
+  }
+
+  private startArea(view: FileView): void {
+    const session = this.sessions.get(view);
+    const pdf = view.file?.path;
+    if (!session || !pdf) return;
+    session.stopArea?.();
+    session.stopArea = markAreas(session.viewer, (page, rect) => {
+      void this.add(view, [{ colour: this.lastColour, place: { page: page.number, rect }, quote: "", comment: "" }]);
+    });
+  }
+
+  private notePage(view: FileView): void {
+    const session = this.sessions.get(view);
+    if (!session) return;
+    const place: Place = { page: session.viewer.currentPage };
+    void this.add(view, [{ colour: this.lastColour, place, quote: "", comment: "" }]);
+  }
+
+  private async add(view: FileView, items: NewAnnotation[]): Promise<Written[]> {
+    const pdf = view.file?.path;
+    if (!pdf || items.length === 0) return [];
+    this.lastColour = items[0].colour;
+    const session = this.sessions.get(view);
+    return this.notes.add(pdf, items, session ? heightOn(session.viewer) : undefined);
+  }
+
+  private tapped(view: FileView, tap: Tap): void {
+    if (!isWritten(tap.annotation)) return;
+    const pdf = view.file?.path;
+    if (!pdf) return;
+    this.openCard(view, pdf, tap.annotation, false, tap.box);
+    for (const leaf of this.app.workspace.getLeavesOfType(PANEL_VIEW)) (leaf.view as PanelView).reveal(tap.annotation);
+  }
+
+  private openCard(view: FileView, pdf: string, target: Written, focus: boolean, anchor?: Box): void {
+    const session = this.sessions.get(view);
+    if (!session) return;
+    const box = anchor ?? session.painter.boxOf(target) ?? edgeBox(view);
+    this.cardView = view;
+    this.card.show({ pdf, target, anchor: box, focus, scroll: session.viewer.el });
+  }
+
+  // The annotation as the note holds it now: a change may have given it an id, or moved it.
+  private fresh(pdf: string, target: Written): Written {
+    return (
+      this.notes.of(pdf).find((w) => (target.id !== "" ? w.id === target.id : w.note === target.note && samePlace(w.place, target.place) && w.quote === target.quote)) ??
+      target
+    );
+  }
+
+  private async commentOf(pdf: string, target: Written, text: string): Promise<Written | undefined> {
+    await this.notes.comment(pdf, this.fresh(pdf, target), text);
+    return this.fresh(pdf, target);
+  }
+
+  private async recolourOf(pdf: string, target: Written, colour: Colour): Promise<void> {
+    this.lastColour = colour;
+    await this.notes.recolour(pdf, this.fresh(pdf, target), colour);
+  }
+
+  private async removeOf(pdf: string, target: Written): Promise<void> {
+    const found = this.fresh(pdf, target);
+    if (!(await this.notes.remove(pdf, found))) return;
+    notify("Annotation deleted.", "Undo", () => void this.notes.undo(pdf));
+  }
+
+  private async copyLinkOf(pdf: string, target: Written): Promise<void> {
+    await this.copy(this.linkFor(pdf, target.place, this.fresh(pdf, target)));
+  }
+
+  private async copy(text: string): Promise<void> {
+    if (text === "") return;
+    try {
+      await navigator.clipboard.writeText(text);
+      new Notice("Link copied.");
+    } catch {
+      new Notice("The link could not be copied.");
+    }
+  }
+
+  // The link to the block of an annotation, else to its place in the PDF, in the user's link style.
+  private linkFor(pdf: string, place: Place, block?: Written): string {
+    const note = block && block.id !== "" ? this.app.vault.getFileByPath(this.notes.currentPath(block.note)) : null;
+    if (block && note) return this.app.fileManager.generateMarkdownLink(note, "", `#^${block.id}`);
+    const file = this.app.vault.getFileByPath(pdf);
+    if (!file) return "";
+    return this.app.fileManager.generateMarkdownLink(file, "", `#${placeToSub(place)}`, `Page ${place.page}`);
+  }
+
+  private async openBlock(target: Written): Promise<void> {
+    const path = this.notes.currentPath(target.note);
+    await this.app.workspace.openLinkText(target.id !== "" ? `${path}#^${target.id}` : path, "", false);
+  }
+
+  private async openPdfNote(pdf: string): Promise<void> {
+    const note = this.notes.noteOf(pdf);
+    if (note === undefined) {
+      new Notice("This PDF has no notes yet.");
+      return;
+    }
+    await this.app.workspace.openLinkText(note, "", false);
+  }
+
+  // Goes to the place of an annotation in its PDF, and shows the highlight there for a moment.
+  private jump(pdf: string, target: Written): void {
+    this.flashWanted = { pdf, target };
+    void this.app.workspace.openLinkText(`${pdf}#${placeToSub(target.place)}`, "", false).then(() => this.flushFlash());
+  }
+
+  private flushFlash(): void {
+    const wanted = this.flashWanted;
+    if (!wanted) return;
+    for (const session of this.sessions.values()) {
+      if (session.pdf !== wanted.pdf) continue;
+      session.painter.flash(wanted.target);
+      this.flashWanted = undefined;
+    }
+  }
+
+  private async openPanel(): Promise<void> {
+    const existing = this.app.workspace.getLeavesOfType(PANEL_VIEW)[0];
+    let leaf: WorkspaceLeaf | null = existing ?? this.app.workspace.getRightLeaf(false);
+    if (!leaf) return;
+    if (!existing) await leaf.setViewState({ type: PANEL_VIEW, active: true });
+    await this.app.workspace.revealLeaf(leaf);
+  }
+
+  private panelHost(): PanelHost {
+    return {
+      notes: this.notes,
+      pdf: () => this.activePdf,
+      jump: (pdf, target) => this.jump(pdf, target),
+      recolour: (pdf, target, colour) => void this.recolourOf(pdf, target, colour),
+      comment: (pdf, target, text) => void this.commentOf(pdf, target, text),
+      copy: (pdf, target) => void this.copyLinkOf(pdf, target),
+      openNote: (_pdf, target) => this.openBlock(target),
+      openPdfNote: (pdf) => void this.openPdfNote(pdf),
+      remove: (pdf, target) => void this.removeOf(pdf, target),
+    };
+  }
+
+  private fileMenu(menu: Menu, file: TAbstractFile): void {
+    if (!(file instanceof TFile) || file.extension !== "pdf" || this.notes.noteOf(file.path) === undefined) return;
+    menu.addItem((item) => item.setTitle("Open its notes").setIcon("file-text").onClick(() => void this.openPdfNote(file.path)));
+  }
+
+  private created(file: TAbstractFile): void {
+    if (file instanceof TFile && file.extension === "md") void this.notes.refresh(file.path);
+  }
+
+  private deleted(file: TAbstractFile): void {
+    if (file instanceof TFile && file.extension === "md") this.notes.forget(file.path);
+  }
+
+  private renamed(file: TAbstractFile, from: string): void {
+    if (!(file instanceof TFile)) return;
+    if (file.extension === "md") {
+      this.notes.noteMoved(from, file.path);
+    } else if (file.extension === "pdf") {
+      if (this.activePdf === from) this.activePdf = file.path;
+      void this.notes.pdfMoved(from, file.path).then(() => this.refreshPanels());
+    }
+  }
+
+  private edited(file: TFile): void {
+    if (file.extension === "md") void this.notes.refresh(file.path);
+  }
+
+  // Every PDF's notes are read at start, so the menu and the panel know them before the PDF is opened.
+  private async loadAll(): Promise<void> {
+    for (const file of this.app.vault.getFiles()) {
+      if (file.extension === "pdf") await this.notes.load(file.path);
+    }
+  }
+
+  private noticeNoViewer(): void {
+    if (this.warnedNoViewer) return;
+    this.warnedNoViewer = true;
+    new Notice("This Obsidian cannot show highlights in PDFs. The notes are safe and can still be read.", 12000);
+  }
+
+  private noticeScan(): void {
+    new Notice('This page has no text to select. Use "Mark an area" to mark a figure or a scan.', 10000);
+  }
+}
+
+function isWritten(annotation: Annotation): annotation is Written {
+  return "note" in annotation;
+}
+
+// Items for the notes from the selection, each widened to whole words and quoted from its lines.
+function itemsOf(parts: SelectedPart[], colour: Colour): NewAnnotation[] {
+  return parts.map((part) => {
+    const { texts, breaks } = itemTexts(part.page);
+    const widened = widenPart(texts, part.selection, part.lines, breaks);
+    const pageLines = textLines(part.page.items().map((el) => ({ text: el.textContent ?? "", box: el.getBoundingClientRect() })));
+    return {
+      colour,
+      place: { page: part.page.number, selection: widened.selection },
+      quote: quoteFromLines(widened.lines, hyphenWords(pageLines)),
+      comment: "",
+    };
+  });
+}
+
+// The text of each item of a page, by item index (the selection numbers point into it), and whether an item
+// starts a new line: a word does not run on across a line break.
+function itemTexts(page: PdfPage): { texts: string[]; breaks: boolean[] } {
+  const texts: string[] = [];
+  const breaks: boolean[] = [];
+  let previous: Box | undefined;
+  for (const el of page.items()) {
+    const index = Number(el.dataset.idx);
+    const box = el.getBoundingClientRect();
+    texts[index] = el.textContent ?? "";
+    breaks[index] = previous !== undefined && !onOneLine(previous, box);
+    previous = box;
+  }
+  return { texts: Array.from(texts, (text) => text ?? ""), breaks: Array.from(breaks, (b) => b === true) };
+}
+
+// The height of an annotation on its page, for the reading order of the notes. Undefined when its page is not shown.
+function heightOn(viewer: PdfViewer): (a: Annotation) => number | undefined {
+  return (a) => {
+    const page = viewer.page(a.place.page);
+    if (!page) return undefined;
+    const top = page.el.getBoundingClientRect().top;
+    if (a.place.rect) return page.toView(a.place.rect).top;
+    const first = a.place.selection?.[0];
+    const item = page.items().find((el) => Number(el.dataset.idx) === first);
+    return item ? item.getBoundingClientRect().top - top : undefined;
+  };
+}
+
+function edgeBox(view: FileView): Box {
+  const r = view.containerEl.getBoundingClientRect();
+  return { left: r.left + 40, top: r.top + 40, right: r.left + 40, bottom: r.top + 40 };
+}
+
+// A notice with one button, for the undo after a deletion.
+function notify(message: string, label: string, run: () => void): void {
+  const fragment = document.createDocumentFragment();
+  fragment.append(`${message} `);
+  const button = document.createElement("button");
+  button.textContent = label;
+  button.addEventListener("click", run);
+  fragment.append(button);
+  new Notice(fragment, DELETE_UNDO_MS);
+}
+
+function typingNow(): boolean {
+  const el = document.activeElement;
+  return el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || (el instanceof HTMLElement && el.isContentEditable);
+}
