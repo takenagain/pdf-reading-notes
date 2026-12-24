@@ -15,9 +15,12 @@ export function markAreas(viewer: PdfViewer, onArea: (page: PdfPage, rect: [numb
     cover.removeEventListener("pointerdown", down);
     cover.removeEventListener("pointermove", move);
     cover.removeEventListener("pointerup", up);
+    cover.removeEventListener("touchmove", stopScroll);
     doc.removeEventListener("keydown", key, true);
     cover.remove();
   };
+  // A finger that drags the rectangle must not scroll the page under it.
+  const stopScroll = (event: Event): void => event.preventDefault();
   const key = (event: KeyboardEvent): void => {
     if (event.key !== "Escape") return;
     event.preventDefault();
@@ -52,6 +55,7 @@ export function markAreas(viewer: PdfViewer, onArea: (page: PdfPage, rect: [numb
   cover.addEventListener("pointerdown", down);
   cover.addEventListener("pointermove", move);
   cover.addEventListener("pointerup", up);
+  cover.addEventListener("touchmove", stopScroll, { passive: false });
   doc.addEventListener("keydown", key, true);
   return end;
 }
