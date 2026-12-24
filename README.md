@@ -19,9 +19,9 @@ Commands are available in the command palette under "PDF Reading Notes": highlig
 
 Mac: works in the built-in PDF viewer in the desktop app.
 
-iPad: the plugin runs in the Obsidian app for iPad. Select text with touch, then use the bar. The notes are ordinary files in the vault. Not tested on an iPad: the touch path has not been checked on a device.
+iPad: the plugin runs in the Obsidian app for iPad. Select text with touch, then use the bar. The notes are ordinary files in the vault. The touch path was run on Obsidian's iOS code path in a web view on a Mac, with a tablet and a phone screen size; it has not been run on a real iPad, so finger, pencil, system menu and keyboard behaviour on the device are not confirmed.
 
-On a narrow screen the card is shown as a bottom sheet above the keyboard.
+On a touch screen the bar sits at the lower edge, above Obsidian's own bar, and wraps into two rows on a phone. The card is a bottom sheet above the keyboard. Fields are 16px, so the page does not zoom when one is focused.
 
 ## Note format
 
