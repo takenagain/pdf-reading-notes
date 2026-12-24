@@ -155,7 +155,15 @@ export class PdfNotes {
   private async readNotesOf(pdf: string): Promise<void> {
     for (const path of this.candidates(pdf)) {
       await this.queued(path, async () => {
-        const text = await this.host.read(path);
+        let text: string | undefined;
+        try {
+          text = await this.host.read(path);
+        } catch (error) {
+          // The index can still list a note at the path it had before the plugin moved it: its state went along
+          // with the move, so the path is not read.
+          if (this.moves.has(path)) return;
+          throw error;
+        }
         if (text === undefined) this.notes.delete(path);
         else this.remember(path, text);
       });

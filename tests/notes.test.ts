@@ -409,6 +409,22 @@ describe("renames and moves of the PDF", () => {
     expect(vault.files.has("library/books/DualPath-v2 notes.md")).toBe(true);
   });
 
+  it("reads the notes when the index still lists the note at its old path after the plugin moved it", async () => {
+    const { vault, notes } = setup();
+    await notes.add(PDF, [item(1, 1)]);
+    vault.sync();
+    vault.renamePdf(PDF, v2);
+    vault.rewriteLinks(PDF, v2);
+    vault.lagMoves = true;
+    await notes.pdfMoved(PDF, v2);
+    vault.lagMoves = false;
+    vault.sync();
+    expect(await notes.load(v2)).toHaveLength(1);
+    expect(notes.of(v2)[0].quote).toBe("a quote");
+    vault.catchUp();
+    expect(await notes.load(v2)).toHaveLength(1);
+  });
+
   it("keeps the undo steps of the PDF, and takes a change made through the old path", async () => {
     const { vault, notes } = setup();
     const [a] = await notes.add(PDF, [item(1, 1)]);

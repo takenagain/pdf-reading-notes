@@ -12,6 +12,11 @@ export class FakeVault implements NotesHost {
   // Where a file went: an operation that began on the old path writes to the file where it is now, as Obsidian's
   // file objects do.
   private readonly moved = new Map<string, string>();
+  // Paths the index still lists after their file moved (Obsidian's index is behind its file operations for a moment):
+  // a read there fails until catchUp().
+  private readonly stale = new Map<string, string>();
+  // While set, move() leaves the old path listed in the index.
+  lagMoves = false;
 
   add(path: string, text = ""): void {
     this.files.set(path, text);
@@ -20,7 +25,7 @@ export class FakeVault implements NotesHost {
   sync(): void {
     this.cache = new Map();
     for (const path of this.notePaths()) {
-      const text = this.files.get(path) ?? "";
+      const text = this.files.get(path) ?? this.stale.get(path) ?? "";
       const values = [...text.matchAll(/^annotates:(?: "?(.*?)"?$|\n((?:  - .*\n?)+))/gm)].flatMap((m) =>
         m[1] !== undefined ? [m[1]] : [...m[2].matchAll(/^  - "?(.*?)"?$/gm)].map((x) => x[1]),
       );
@@ -29,7 +34,11 @@ export class FakeVault implements NotesHost {
   }
 
   notePaths(): string[] {
-    return [...this.files.keys()].filter((p) => p.endsWith(".md"));
+    return [...new Set([...this.files.keys(), ...this.stale.keys()])].filter((p) => p.endsWith(".md"));
+  }
+
+  catchUp(): void {
+    this.stale.clear();
   }
 
   annotatesOf(note: string): string[] {
@@ -53,6 +62,7 @@ export class FakeVault implements NotesHost {
   // The text is taken when the read starts, as a slow read does; it arrives some ticks later, after writes that
   // began in the meantime.
   async read(path: string): Promise<string | undefined> {
+    if (this.stale.has(path)) throw new Error(`ENOENT: no such file or directory, open '${path}'`);
     const text = this.files.get(path);
     await tick();
     await tick();
@@ -86,6 +96,7 @@ export class FakeVault implements NotesHost {
   }
 
   async move(from: string, to: string): Promise<void> {
+    if (this.lagMoves) this.stale.set(from, this.files.get(from) ?? "");
     this.files.set(to, this.files.get(from) ?? "");
     this.files.delete(from);
     this.moved.set(from, to);
