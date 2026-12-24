@@ -5,6 +5,7 @@ export type Edit = (text: string) => string;
 
 export interface Change {
   note: string; // path of the note; follows a rename
+  pdf: string; // path of the PDF as it was named when the change was made; its path is looked up when a step runs
   before: string; // the note's text before the change, byte for byte
   after: string;
   undo: Edit; // takes the change's own annotation back, from whatever the note holds now
@@ -58,8 +59,9 @@ export class History {
 }
 
 // The text to write for an undo or redo: the stored text when the note still is as the change left it,
-// else the change's own edit applied to the note as it is now.
-export function textAfterStep(change: Change, current: string, undo: boolean): string {
-  if (undo) return current === change.after ? change.before : change.undo(current);
-  return current === change.before ? change.after : change.redo(current);
+// else the change's own edit applied to the note as it is now. A stored text is written through relink, because
+// the PDF may have a new name since it was stored (Obsidian does not always rewrite its links in time).
+export function textAfterStep(change: Change, current: string, undo: boolean, relink: Edit): string {
+  if (undo) return current === change.after ? relink(change.before) : change.undo(current);
+  return current === change.before ? relink(change.after) : change.redo(current);
 }

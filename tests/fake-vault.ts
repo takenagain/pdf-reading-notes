@@ -22,6 +22,8 @@ export class FakeVault implements NotesHost {
     this.files.set(path, text);
   }
 
+  // Every note gets an entry, with no values when it has no property: an entry without the property is not the
+  // same as no entry yet (uncache), which Obsidian has right after a file was made.
   sync(): void {
     this.cache = new Map();
     for (const path of this.notePaths()) {
@@ -29,8 +31,12 @@ export class FakeVault implements NotesHost {
       const values = [...text.matchAll(/^annotates:(?: "?(.*?)"?$|\n((?:  - .*\n?)+))/gm)].flatMap((m) =>
         m[1] !== undefined ? [m[1]] : [...m[2].matchAll(/^  - "?(.*?)"?$/gm)].map((x) => x[1]),
       );
-      if (values.length > 0) this.cache.set(path, values);
+      this.cache.set(path, values);
     }
+  }
+
+  uncache(path: string): void {
+    this.cache.delete(path);
   }
 
   notePaths(): string[] {
@@ -41,8 +47,8 @@ export class FakeVault implements NotesHost {
     this.stale.clear();
   }
 
-  annotatesOf(note: string): string[] {
-    return this.cache.get(note) ?? [];
+  annotatesOf(note: string): string[] | undefined {
+    return this.cache.get(note);
   }
 
   resolve(target: string, _from: string): string | undefined {
