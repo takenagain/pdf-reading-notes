@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { colourOf, compareAnnotations, placeToSub, samePlace, subToPlace, type Annotation } from "../src/annotation";
+import { colourOf, compareAnnotations, placeToSub, sameAnnotation, samePlace, subToPlace, type Annotation } from "../src/annotation";
 import { rng } from "./random";
 
 const at = (place: Annotation["place"], id = "a"): Annotation => ({ id, colour: "yellow", place, quote: "", comment: "" });
@@ -93,5 +93,16 @@ describe("same place", () => {
     expect(samePlace({ page: 1, selection: [1, 2, 3, 4] }, { page: 1, selection: [1, 2, 3, 5] })).toBe(false);
     expect(samePlace({ page: 1, rect: [0, 0, 1, 1] }, { page: 1 })).toBe(false);
     expect(samePlace({ page: 3 }, { page: 3 })).toBe(true);
+  });
+});
+
+describe("sameAnnotation", () => {
+  const at = (id: string, from: number): Annotation => ({ id, colour: "yellow", place: { page: 1, selection: [from, 0, from, 3] }, quote: "", comment: "" });
+
+  it("compares by block id when both have one, else by place", () => {
+    expect(sameAnnotation(at("a1", 1), at("a1", 9))).toBe(true);
+    expect(sameAnnotation(at("a1", 1), at("b2", 1))).toBe(false);
+    expect(sameAnnotation(at("", 1), at("", 1))).toBe(true);
+    expect(sameAnnotation(at("", 1), at("", 2))).toBe(false);
   });
 });

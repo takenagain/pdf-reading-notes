@@ -89,3 +89,9 @@ export function samePlace(a: Place, b: Place): boolean {
     x === undefined || y === undefined ? x === y : x.length === y.length && x.every((n, i) => n === y[i]);
   return a.page === b.page && same(a.selection, b.selection) && same(a.rect, b.rect);
 }
+
+// The same annotation as it was before a change: by its block id when it has one, else by its place.
+export function sameAnnotation(a: Annotation, b: Annotation): boolean {
+  if (a.id !== "" && b.id !== "") return a.id === b.id;
+  return samePlace(a.place, b.place);
+}

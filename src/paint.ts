@@ -1,7 +1,9 @@
-import type { Annotation } from "./annotation";
+import { sameAnnotation, type Annotation } from "./annotation";
 import { area, contains, inPercent, joinLines, relativeTo, type Box } from "./boxes";
 import { Signal } from "./signal";
 import type { PdfPage, PdfViewer } from "./viewer";
+
+const FLASH_MS = 1600; // how long a jump shows the highlight it went to
 
 // One element on a page: a line of a selection, an area, the note on the page, or the dot of a comment.
 // Boxes are in percent of the page.
@@ -22,6 +24,8 @@ export interface Tap {
 export class Painter {
   readonly taps = new Signal<Tap>();
   private annotations: readonly Annotation[] = [];
+  private flashing: Annotation | undefined; // the highlight a jump went to, shown for a moment
+  private flashTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly owner = new WeakMap<HTMLElement, Annotation>();
   private readonly stopPages: () => void;
   private readonly onClick = (event: MouseEvent): void => this.tapAt(event);
@@ -37,10 +41,37 @@ export class Painter {
     for (const page of this.viewer.pages()) this.paint(page);
   }
 
+  // Shows the highlight of one annotation for a moment, so the reader sees where a jump went.
+  flash(target: Annotation): void {
+    clearTimeout(this.flashTimer);
+    this.flashing = target;
+    this.repaint();
+    this.flashTimer = setTimeout(() => {
+      this.flashing = undefined;
+      this.repaint();
+    }, FLASH_MS);
+  }
+
+  // The first box of an annotation on the screen, or undefined when it is not painted.
+  boxOf(target: Annotation): Box | undefined {
+    for (const el of this.viewer.el.querySelectorAll<HTMLElement>(".prn-hit")) {
+      const annotation = this.owner.get(el);
+      if (!annotation || !sameAnnotation(annotation, target)) continue;
+      const r = el.getBoundingClientRect();
+      return { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+    }
+    return undefined;
+  }
+
   destroy(): void {
+    clearTimeout(this.flashTimer);
     this.stopPages();
     this.viewer.el.removeEventListener("click", this.onClick);
     for (const layer of this.viewer.el.querySelectorAll(".prn-layer")) layer.remove();
+  }
+
+  private repaint(): void {
+    for (const page of this.viewer.pages()) this.paint(page);
   }
 
   private paint(page: PdfPage): void {
@@ -81,6 +112,7 @@ export class Painter {
     const el = this.viewer.el.ownerDocument.createElement("div");
     el.className = kind === "prn-dot" ? `prn-dot prn-${annotation.colour}` : `prn-hit ${kind} prn-${annotation.colour}`;
     if (kind !== "prn-dot") this.owner.set(el, annotation);
+    if (kind !== "prn-dot" && this.flashing && sameAnnotation(this.flashing, annotation)) el.classList.add("prn-flash");
     if (box) {
       el.style.left = `${box.left}%`;
       el.style.top = `${box.top}%`;
