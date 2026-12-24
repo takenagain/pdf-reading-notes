@@ -1,26 +1,30 @@
 import { COLOURS, type Colour, type Written } from "./annotation";
 import type { Box } from "./boxes";
+import { JobQueue } from "./queue";
+import { beside } from "./place";
 import { isTouchScreen } from "./touch";
 
 // What the card does with the annotation it shows. comment gives back the annotation as the note holds it
 // after the change, so the card can go on with the same block (a block may get its id on the first change).
-export interface CardActions {
+interface CardActions {
   comment(pdf: string, target: Written, text: string): Promise<Written | undefined>;
   colour(pdf: string, target: Written, colour: Colour): Promise<void>;
   copy(pdf: string, target: Written): Promise<void>;
   openNote(pdf: string, target: Written): Promise<void>;
   remove(pdf: string, target: Written): Promise<void>;
+  // A job of the card failed: the caller shows what happened. The later jobs still run.
+  failed(error: unknown): void;
 }
 
-export interface CardOpen {
+interface CardOpen {
   pdf: string;
   target: Written;
   anchor: Box; // the highlight, on the screen
+  bounds: Box; // the PDF pane, on the screen: the card stays inside it, so the toolbar and the tab header stay uncovered
   focus: boolean; // the cursor goes into the comment
   scroll: HTMLElement; // scrolling this away closes the card
 }
 
-const GAP = 8; // from the highlight and from the edge of the window
 const SAVE_MS = 500; // a pause this long after the last key saves the comment
 
 // A small card beside a highlight: the comment, the colours and the actions. One at a time. On a phone it
@@ -31,7 +35,7 @@ export class Card {
   private open: CardOpen | undefined;
   private saved = "";
   private timer: ReturnType<typeof setTimeout> | undefined;
-  private queue: Promise<unknown> = Promise.resolve();
+  private readonly queue = new JobQueue((error) => this.actions.failed(error));
   private readonly swatches = new Map<Colour, HTMLElement>();
   private doc: Document | undefined; // the document of the PDF pane, which may be a window of its own
 
@@ -54,7 +58,7 @@ export class Card {
     open.scroll.addEventListener("scroll", this.onScroll, { capture: true, passive: true });
     doc.defaultView?.visualViewport?.addEventListener("resize", this.onViewport);
     if (sheet) this.lift();
-    else this.placeBeside(open.anchor);
+    else this.placeBeside(open.anchor, open.bounds);
     if (open.focus) this.input?.focus();
   }
 
@@ -120,7 +124,7 @@ export class Card {
   private queued(job: (pdf: string, target: Written) => Promise<unknown>): void {
     const open = this.open;
     if (!open) return;
-    this.queue = this.queue.then(() => job(open.pdf, open.target));
+    this.queue.add(() => job(open.pdf, open.target));
   }
 
   private saveNow(): void {
@@ -128,23 +132,19 @@ export class Card {
     const text = this.input?.value ?? "";
     if (!open || text === this.saved) return;
     this.saved = text;
-    this.queue = this.queue.then(async () => {
+    this.queue.add(async () => {
       const written = await this.actions.comment(open.pdf, open.target, text);
       if (written) open.target = written;
     });
   }
 
-  private placeBeside(anchor: Box): void {
+  private placeBeside(anchor: Box, bounds: Box): void {
     const el = this.el;
-    const win = this.doc?.defaultView;
-    if (!el || !win) return;
+    if (!el) return;
     const size = el.getBoundingClientRect();
-    let left = anchor.right + GAP;
-    if (left + size.width > win.innerWidth - GAP) left = anchor.left - size.width - GAP;
-    left = Math.max(GAP, Math.min(left, win.innerWidth - size.width - GAP));
-    const top = Math.max(GAP, Math.min(anchor.top, win.innerHeight - size.height - GAP));
-    el.style.left = `${left}px`;
-    el.style.top = `${top}px`;
+    const at = beside(anchor, { width: size.width, height: size.height }, bounds);
+    el.style.left = `${at.left}px`;
+    el.style.top = `${at.top}px`;
   }
 
   // On a phone the sheet sits on the visible part of the screen, so the keyboard does not cover it.
