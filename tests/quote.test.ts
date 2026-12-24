@@ -4,7 +4,7 @@ import { rng, randomText } from "./random";
 
 describe("quoteFromLines", () => {
   it("joins lines with a space and trims them", () => {
-    expect(quoteFromLines(["  We present  ", "an inference system "])).toBe("We present an inference system");
+    expect(quoteFromLines(["  The kettle  ", "whistles when the water "])).toBe("The kettle whistles when the water");
   });
 
   it("removes a hyphen at a line end when the next line goes on with a small letter", () => {

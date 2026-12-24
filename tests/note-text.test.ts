@@ -15,22 +15,22 @@ import {
 } from "../src/note-text";
 import { pick, randomText, rng } from "./random";
 
-const NOTE = "library/papers/DualPath notes.md";
-const PDF_LINK = "[[DualPath.pdf#page=1&selection=67,0,67,52|Page 1]]";
+const NOTE = "texts/papers/Kettle notes.md";
+const PDF_LINK = "[[Kettle.pdf#page=1&selection=67,0,67,52|Page 1]]";
 
 const spec = [
   "---",
-  'annotates: "[[DualPath.pdf]]"',
+  'annotates: "[[Kettle.pdf]]"',
   "---",
   "",
-  "> [!pdf|yellow] [[DualPath.pdf#page=1&selection=67,0,67,52|Page 1]]",
-  "> > We present DualPath, an inference system that breaks",
+  "> [!pdf|yellow] [[Kettle.pdf#page=1&selection=67,0,67,52|Page 1]]",
+  "> > The kettle whistles when the water in it boils",
   ">",
   "> Is this the same idea as in the other paper?",
   "",
   "^k3f9ab",
   "",
-  "> [!pdf|green] [[DualPath.pdf#page=4&rect=119,463.1,416.5,673.6|Page 4]]",
+  "> [!pdf|green] [[Kettle.pdf#page=4&rect=119,463.1,416.5,673.6|Page 4]]",
   "> The figure with the two paths.",
   "",
   "^p81xz0",
@@ -55,9 +55,9 @@ describe("reading the blocks of the spec example", () => {
       id: "k3f9ab",
       colour: "yellow",
       place: { page: 1, selection: [67, 0, 67, 52] },
-      quote: "We present DualPath, an inference system that breaks",
+      quote: "The kettle whistles when the water in it boils",
       comment: "Is this the same idea as in the other paper?",
-      target: "DualPath.pdf",
+      target: "Kettle.pdf",
       note: NOTE,
       line: 4,
     });
@@ -72,8 +72,8 @@ describe("reading the blocks of the spec example", () => {
 
   it("gives the byte range of each block, from the title to the id", () => {
     expect(spec.slice(blocks[0].from, blocks[0].to)).toBe(
-      "> [!pdf|yellow] [[DualPath.pdf#page=1&selection=67,0,67,52|Page 1]]\n" +
-        "> > We present DualPath, an inference system that breaks\n" +
+      "> [!pdf|yellow] [[Kettle.pdf#page=1&selection=67,0,67,52|Page 1]]\n" +
+        "> > The kettle whistles when the water in it boils\n" +
         ">\n" +
         "> Is this the same idea as in the other paper?\n" +
         "\n" +
@@ -187,12 +187,12 @@ describe("tolerance to hand edits", () => {
 describe("rendering", () => {
   it("writes the form of the spec", () => {
     const text = renderBlock(
-      ann({ id: "k3f9ab", quote: "We present DualPath, an inference system that breaks", comment: "Is this the same idea as in the other paper?" }),
+      ann({ id: "k3f9ab", quote: "The kettle whistles when the water in it boils", comment: "Is this the same idea as in the other paper?" }),
       PDF_LINK,
     );
     expect(text).toBe(
-      "> [!pdf|yellow] [[DualPath.pdf#page=1&selection=67,0,67,52|Page 1]]\n" +
-        "> > We present DualPath, an inference system that breaks\n" +
+      "> [!pdf|yellow] [[Kettle.pdf#page=1&selection=67,0,67,52|Page 1]]\n" +
+        "> > The kettle whistles when the water in it boils\n" +
         ">\n" +
         "> Is this the same idea as in the other paper?\n" +
         "\n" +
@@ -202,7 +202,7 @@ describe("rendering", () => {
 
   it("writes no separator when there is only a comment that does not start with a quote mark", () => {
     expect(renderBlock(ann({ comment: "one\n\ntwo" }), PDF_LINK)).toBe(
-      "> [!pdf|yellow] [[DualPath.pdf#page=1&selection=67,0,67,52|Page 1]]\n> one\n>\n> two\n\n^abc123",
+      "> [!pdf|yellow] [[Kettle.pdf#page=1&selection=67,0,67,52|Page 1]]\n> one\n>\n> two\n\n^abc123",
     );
   });
 
@@ -263,7 +263,7 @@ describe("round trip of random annotations", () => {
   it("reads back what was written, for 2000 random annotations", () => {
     for (let i = 0; i < 2000; i++) {
       const a = randomAnnotation(i);
-      const block = renderBlock(a, `[[DualPath.pdf#${placeToSub(a.place)}|Page]]`);
+      const block = renderBlock(a, `[[Kettle.pdf#${placeToSub(a.place)}|Page]]`);
       const [b] = readBlocks(`${block}\n`, NOTE);
       expect(b, block).toBeDefined();
       expect(b).toMatchObject({ id: a.id, colour: a.colour, place: a.place });
@@ -294,7 +294,7 @@ const USER_PARTS = [
 
 function randomUserNote(random: () => number): string {
   const intro = random() < 0.3 ? "text above the properties\n\n" : "";
-  const head = intro + (random() < 0.5 ? "---\nannotates: \"[[DualPath.pdf]]\"\n---\n" : "");
+  const head = intro + (random() < 0.5 ? "---\nannotates: \"[[Kettle.pdf]]\"\n---\n" : "");
   const count = 1 + Math.floor(random() * 8);
   let text = head;
   for (let i = 0; i < count; i++) text += pick(random, USER_PARTS) + (random() < 0.5 ? "\n" : "");
@@ -324,7 +324,7 @@ describe("random notes with annotations between user text", () => {
           taken.add(id);
           const a = ann({ id, colour: pick(random, ["yellow", "red"] as const), place: { page: 1 + Math.floor(random() * 5), selection: [Math.floor(random() * 100), 0, Math.floor(random() * 100), 3] }, quote: randomText(random, 12).replace(/\s+/g, " ").trim(), comment: `c${count++}\n\n> x` });
           const { before, after } = neighbours(blocks, a);
-          const block = renderBlock(a, `[[DualPath.pdf#${placeToSub(a.place)}|Page]]`, eolOf(text));
+          const block = renderBlock(a, `[[Kettle.pdf#${placeToSub(a.place)}|Page]]`, eolOf(text));
           const next = insertBlock(text, block, before, after);
           expect(next.startsWith(text.slice(0, next.indexOf(block)).replace(/(\r?\n)+$/, ""))).toBe(true);
           expect(words(removeBlock(next, readBlocks(next, NOTE).find((b) => b.id === id)!))).toBe(words(text));
@@ -379,7 +379,7 @@ describe("placing a new block", () => {
     "",
     "My own text about the paper.",
     "",
-    "> [!pdf|yellow] [[DualPath.pdf#page=1&selection=1,0,1,4|Page 1]]",
+    "> [!pdf|yellow] [[Kettle.pdf#page=1&selection=1,0,1,4|Page 1]]",
     "> > first",
     "",
     "^first1",
@@ -388,7 +388,7 @@ describe("placing a new block", () => {
     "",
     "## Section",
     "",
-    "> [!pdf|green] [[DualPath.pdf#page=2&selection=1,0,1,4|Page 2]]",
+    "> [!pdf|green] [[Kettle.pdf#page=2&selection=1,0,1,4|Page 2]]",
     "> > second",
     "",
     "^second",
@@ -414,7 +414,7 @@ describe("placing a new block", () => {
     expect(before).toBeUndefined();
     const next = insertBlock(base, renderBlock(a, PDF_LINK), before, after);
     expect(next.indexOf("[!pdf|yellow]")).toBeLessThan(next.indexOf("> > first"));
-    expect(next.indexOf("^early")).toBeLessThan(next.indexOf("> [!pdf|yellow] [[DualPath.pdf#page=1&selection=1,0,1,4"));
+    expect(next.indexOf("^early")).toBeLessThan(next.indexOf("> [!pdf|yellow] [[Kettle.pdf#page=1&selection=1,0,1,4"));
   });
 
   it("goes to the end of the note when it has no neighbours", () => {

@@ -1,6 +1,6 @@
 {
   "name": "pdf-reading-notes",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Obsidian plugin: highlight and comment PDFs in the built-in viewer; the notes are written to a Markdown note by themselves.",
   "main": "main.js",
   "type": "module",

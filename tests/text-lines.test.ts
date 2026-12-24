@@ -8,7 +8,7 @@ const piece = (text: string, left: number, top: number, right = left + 40) => ({
 
 describe("textLines", () => {
   it("joins the items of one line without a break", () => {
-    expect(textLines([piece("We present ", 10, 100), piece("DualPath", 60, 100)])).toEqual(["We present DualPath"]);
+    expect(textLines([piece("The old ", 10, 100), piece("Kettle", 60, 100)])).toEqual(["The old Kettle"]);
   });
 
   it("starts a new line when the next item is lower", () => {

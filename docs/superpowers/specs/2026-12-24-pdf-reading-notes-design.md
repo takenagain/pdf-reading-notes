@@ -34,22 +34,22 @@ annotations that are inside a PDF, settings.
 
 ## The note
 
-For `library/papers/DualPath.pdf` the plugin makes `library/papers/DualPath notes.md`. A PDF in a folder called
+For `texts/papers/Kettle.pdf` the plugin makes `texts/papers/Kettle notes.md`. A PDF in a folder called
 `attachments` gets its note one folder up. The note is made at the first annotation, not when a PDF is opened.
 
 ```markdown
 ---
-annotates: "[[DualPath.pdf]]"
+annotates: "[[Kettle.pdf]]"
 ---
 
-> [!pdf|yellow] [[DualPath.pdf#page=1&selection=67,0,67,52|Page 1]]
-> > We present DualPath, an inference system that breaks
+> [!pdf|yellow] [[Kettle.pdf#page=1&selection=67,0,67,52|Page 1]]
+> > The kettle whistles when the water in it boils
 >
 > Is this the same idea as in the other paper?
 
 ^k3f9ab
 
-> [!pdf|green] [[DualPath.pdf#page=4&rect=119,463.1,416.5,673.6|Page 4]]
+> [!pdf|green] [[Kettle.pdf#page=4&rect=119,463.1,416.5,673.6|Page 4]]
 > The figure with the two paths.
 
 ^p81xz0
@@ -83,7 +83,7 @@ only once, and new ones go to the note at the default place, else to the one wit
 
 If there is no such note but a note at the default place holds callouts that link to this PDF, that note is it: then
 its properties were damaged by hand. A note elsewhere with such callouts does not belong to the PDF. A note at the default place without any sign of belonging to the PDF is the user's
-own: the plugin leaves it alone and takes the next free name (`DualPath notes 2.md`).
+own: the plugin leaves it alone and takes the next free name (`Kettle notes 2.md`).
 
 When the PDF is renamed or moved in Obsidian and its note is at the default place, the note is renamed or moved along,
 again on a second rename or move. Obsidian's metadata cache comes after the file: right after a rename it has no entry

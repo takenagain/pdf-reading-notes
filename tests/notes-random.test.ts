@@ -6,7 +6,7 @@ import { PdfNotes } from "../src/notes";
 import { rng } from "./random";
 import { FakeVault } from "./fake-vault";
 
-const PDFS = ["library/papers/A.pdf", "library/papers/B.pdf"];
+const PDFS = ["texts/papers/A.pdf", "texts/papers/B.pdf"];
 
 function summary(list: readonly Annotation[]): string[] {
   return list.map((a) => JSON.stringify([a.id, a.colour, placeToSub(a.place), a.quote, a.comment])).sort();
@@ -17,7 +17,7 @@ async function run(seed: number, steps: number): Promise<string[]> {
   const pick = <T,>(items: readonly T[]): T => items[Math.floor(random() * items.length)];
   const vault = new FakeVault();
   for (const pdf of PDFS) vault.add(pdf, "%PDF");
-  vault.add("library/papers/A notes.md", '---\nannotates: "[[A.pdf]]"\n---\n\nmy text\n');
+  vault.add("texts/papers/A notes.md", '---\nannotates: "[[A.pdf]]"\n---\n\nmy text\n');
   vault.sync();
   const notes = new PdfNotes(vault, rng(seed + 1));
   let pdfs = [...PDFS];
@@ -51,7 +51,7 @@ async function run(seed: number, steps: number): Promise<string[]> {
       else await notes.redo(pdf);
     } else if (r < 0.8) {
       const from = pdf;
-      const to = `library/books/${pdf.slice(pdf.lastIndexOf("/") + 1).replace(/\.pdf$/, "")} ${step}.pdf`;
+      const to = `texts/books/${pdf.slice(pdf.lastIndexOf("/") + 1).replace(/\.pdf$/, "")} ${step}.pdf`;
       vault.renamePdf(from, to);
       await notes.pdfMoved(from, to);
       owedRewrites.push([from.slice(from.lastIndexOf("/") + 1), to.slice(to.lastIndexOf("/") + 1)]);

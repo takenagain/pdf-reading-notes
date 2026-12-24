@@ -20,6 +20,10 @@ An Obsidian plugin for highlighting and commenting PDFs in the built-in PDF view
 
 Commands are available in the command palette under "PDF Reading Notes": highlight selection, comment selection, mark an area, note on this page, open the notes of this PDF, open the panel, undo, redo.
 
+## Install
+
+The plugin is not in Obsidian's plugin list. Install it with [BRAT](https://github.com/TfTHacker/obsidian42-brat): run its command "Add a beta plugin for testing" with `takenagain/pdf-reading-notes`. Or copy `main.js`, `manifest.json` and `styles.css` of the [latest release](https://github.com/takenagain/pdf-reading-notes/releases/latest) into the folder `.obsidian/plugins/pdf-reading-notes/` of the vault, and switch the plugin on in the settings.
+
 ## Using it on Mac and iPad
 
 Mac: works in the built-in PDF viewer of the desktop app, in light and dark themes.
@@ -30,15 +34,15 @@ On a touch screen the bar sits at the lower edge, above Obsidian's own bar, and 
 
 ## Note format
 
-One PDF gets one note, beside the PDF: `papers/skill routing.pdf` has `papers/skill routing notes.md`. Each annotation is a callout. This is what the plugin writes for a highlight with a comment:
+One PDF gets one note, beside the PDF: `papers/kettle.pdf` has `papers/kettle notes.md`. Each annotation is a callout. This is what the plugin writes for a highlight with a comment:
 
 ```markdown
 ---
-annotates: "[[skill routing.pdf]]"
+annotates: "[[kettle.pdf]]"
 ---
 
-> [!pdf|green] [[skill routing.pdf#page=1&selection=40,0,46,7|Page 1]]
-> > We formalize this as the Compositional Skill Routing problem
+> [!pdf|green] [[kettle.pdf#page=1&selection=40,0,46,7|Page 1]]
+> > The kettle whistles when the water in it boils
 >
 > Look at this comment.
 
