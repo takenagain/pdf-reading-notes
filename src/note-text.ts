@@ -43,33 +43,53 @@ function unquote(line: string): string | undefined {
   return line.slice(1).startsWith(" ") ? line.slice(2) : line.slice(1);
 }
 
-// The destination of the first Markdown link in a text: "(...)" with balanced parentheses, or "<...>". A title
-// in quotes after the destination is not part of it.
-function markdownLink(text: string): { raw: string; index: number } | undefined {
-  const open = /\[[^\]]*\]\(/.exec(text);
+// A Markdown link: its text, its destination "(...)" with balanced parentheses or "<...>" (a title in quotes after
+// the destination is not part of it), and where the whole link is in the text.
+function markdownLink(text: string): { alias: string; raw: string; index: number; end: number } | undefined {
+  const open = /\[([^\]]*)\]\(/.exec(text);
   if (!open) return undefined;
   const start = open.index + open[0].length;
   if (text[start] === "<") {
     const close = text.indexOf(">", start);
-    return close < 0 ? undefined : { raw: text.slice(start + 1, close), index: open.index };
+    if (close < 0) return undefined;
+    const paren = text.indexOf(")", close);
+    return { alias: open[1], raw: text.slice(start + 1, close), index: open.index, end: paren < 0 ? close + 1 : paren + 1 };
   }
   let depth = 0;
   for (let i = start; i < text.length; i++) {
     if (text[i] === "(") depth++;
     else if (text[i] === ")") {
-      if (depth === 0) return { raw: text.slice(start, i).trim().replace(/\s+"[^"]*"$/, ""), index: open.index };
+      if (depth === 0) {
+        return { alias: open[1], raw: text.slice(start, i).trim().replace(/\s+"[^"]*"$/, ""), index: open.index, end: i + 1 };
+      }
       depth--;
     }
   }
   return undefined;
 }
 
-export function linkParts(text: string): { target: string; sub: string } | undefined {
+// The first link of a text, wiki or Markdown: where it is, the file it points to, the part after "#" and its text.
+export interface LinkAt {
+  from: number;
+  to: number;
+  target: string;
+  sub: string;
+  alias: string;
+}
+
+export function firstLink(text: string): LinkAt | undefined {
   const wiki = /\[\[(.+?)\]\]/.exec(text);
   const markdown = markdownLink(text);
   let raw: string;
+  let alias: string;
+  let from: number;
+  let to: number;
   if (wiki && (!markdown || wiki.index <= markdown.index)) {
-    raw = wiki[1].split("|")[0];
+    const bar = wiki[1].indexOf("|");
+    raw = bar < 0 ? wiki[1] : wiki[1].slice(0, bar);
+    alias = bar < 0 ? "" : wiki[1].slice(bar + 1);
+    from = wiki.index;
+    to = wiki.index + wiki[0].length;
   } else if (markdown) {
     raw = markdown.raw;
     try {
@@ -77,11 +97,21 @@ export function linkParts(text: string): { target: string; sub: string } | undef
     } catch {
       // A link that is not valid percent-encoding keeps its text as written.
     }
+    alias = markdown.alias;
+    from = markdown.index;
+    to = markdown.end;
   } else {
     return undefined;
   }
   const hash = raw.indexOf("#");
-  return hash < 0 ? { target: raw, sub: "" } : { target: raw.slice(0, hash), sub: raw.slice(hash + 1) };
+  const target = hash < 0 ? raw : raw.slice(0, hash);
+  const sub = hash < 0 ? "" : raw.slice(hash + 1);
+  return { from, to, target, sub, alias };
+}
+
+export function linkParts(text: string): { target: string; sub: string } | undefined {
+  const link = firstLink(text);
+  return link && { target: link.target, sub: link.sub };
 }
 
 // The id written inside a callout: a last line "^id" right after the quote, with no comment between them. The
@@ -331,8 +361,11 @@ export function rewriteBlock(text: string, block: Block, change: Change): string
   if (callout.idLine !== undefined) {
     out.push("", lines[callout.idLine].text);
   } else {
+    // A line of the user right below the callout (no blank between) stays right below it, so no id goes between
+    // them. Such a block keeps no id for now; it is found by its place.
+    const userBelow = callout.bodyEnd < lines.length && lines[callout.bodyEnd].text.trim() !== "";
     const id = block.id !== "" ? block.id : change.id ?? "";
-    if (id !== "") out.push("", `^${id}`);
+    if (id !== "" && !userBelow) out.push("", `^${id}`);
   }
   return text.slice(0, from) + out.join(eol) + text.slice(to);
 }

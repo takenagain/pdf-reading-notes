@@ -70,7 +70,7 @@ annotates: "[[DualPath.pdf]]"
   rewrites them when the PDF is renamed. The reader accepts wiki links and Markdown links, also with balanced
   parentheses in the file name and with `<...>` around the destination.
 - Quoted text is escaped only where Markdown would change it: a `#`, `-`, `+` or `>` at the start, a numbered list
-  marker, `[[`, `[^`, `![`, `[!` at the start, a link `[text](`, `*`, `_` at the edge of a word, `$`, `%%`, `<`,
+  marker, `[[`, `[^`, `![`, `[!` and `[label]:` (a link definition) at the start, a link `[text](`, `*`, `_` at the edge of a word, `$`, `%%`, `<`,
   backticks, `==`, `~~`, `&` that would start an entity, and a `^` that would end the quote as a block id. The panel
   shows it unescaped. The escaping was checked against the CommonMark reference parser on 20,000 random quotes.
 
@@ -82,13 +82,13 @@ If several notes belong to one PDF (a sync conflict makes such copies), the anno
 only once, and new ones go to the note at the default place, else to the one with the shortest path.
 
 If there is no such note but a note at the default place holds callouts that link to this PDF, that note is it: then
-its properties were damaged by hand. A note at the default place without any sign of belonging to the PDF is the user's
+its properties were damaged by hand. A note elsewhere with such callouts does not belong to the PDF. A note at the default place without any sign of belonging to the PDF is the user's
 own: the plugin leaves it alone and takes the next free name (`DualPath notes 2.md`).
 
 When the PDF is renamed or moved in Obsidian and its note is at the default place, the note is renamed or moved along,
 again on a second rename or move. Obsidian's metadata cache comes after the file: right after a rename it has no entry
-for the note, or a name that no longer resolves. Then the PDFs the note had stay, as long as they exist. A call that
-still names the PDF by its old path works on the PDF as it is now.
+for the note, or a name that no longer resolves. Then the PDFs the note had stay, as long as they exist. Once the cache has an entry for the note, a note without the
+property names no PDF. A call that still names the PDF by its old path works on the PDF as it is now.
 
 Every change waits until the notes of its PDF were read. At start all notes of all PDFs are read in one pass over the
 notes, each note once, with a turn for the window every 20 milliseconds.
@@ -139,7 +139,8 @@ what is there.
   small letter, except: the page has the word with the hyphen inside a line (kept); the page has the joined word
   (removed); the word before the hyphen already has a hyphen (kept); the word before is multi, self, non or semi, the
   rest has four letters or more and the joined word is not an ordinary one such as multiple or seminar (kept).
-  Otherwise removed. A next line that starts with a capital or a digit keeps the hyphen.
+  Otherwise removed. A next line that starts with a capital or a digit keeps the hyphen. Spaces that the join leaves before `, . ; : ) ]`
+or after `( [` are removed.
 - The same selection highlighted twice changes the colour of the first one instead of making a second.
 - A failed write (the vault refuses it, the note is read-only) shows "The change could not be saved", and the reader can
   try again; nothing is changed silently.
@@ -158,10 +159,11 @@ open the panel.
 
 Cmd+Z and Cmd+Shift+Z while the PDF tab is active and no text field has the focus, two commands, and an "Undo" button
 in the notice after a deletion. Every change stores the note's text before and after. If the note still is as the change
-left it, undo writes the old text back byte for byte. If not, it takes back only its own annotation (removes the
+left it, undo writes the old text back byte for byte, except that the links name the PDF as it is now. If not, it takes back only its own annotation (removes the
 created one, puts back the deleted one, the old colour or comment). A step that changes nothing (its annotation is
 already gone or already so) is dropped, and the step before it is taken, so one key press does something visible while
-a step can. Undo and redo report whether the note changed. The "Undo" button of a deletion takes that deletion back
+a step can. Undo and redo of one PDF run in the order they were asked: each waits for the changes asked before it, such
+as an add still being written. Undo and redo report whether the note changed. The "Undo" button of a deletion takes that deletion back
 and moves it to the redo steps, so Cmd+Z does not take it back a second time; when Cmd+Z already took it back, the button
 does nothing. At most 100 steps per PDF, in memory.
 

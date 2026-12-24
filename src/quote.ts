@@ -4,6 +4,8 @@ const WORD_CHAR = /[\p{L}\p{N}]/u;
 const ASCII_PUNCTUATION = /[!-/:-@[-`{-~]/;
 // A link starts with "[" and a "](" after it; an entity is "&name;" or "&#digits;" or "&#x hex;".
 const LINK_AHEAD = /^\[[^\]]*\]\(/;
+// A link definition "[label]: destination" at the start of a paragraph is not text.
+const DEFINITION_AHEAD = /^\[[^\]]*\]:/;
 const ENTITY_AHEAD = /^&(#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});/;
 
 // The words of a page, lower case: a word with a hyphen inside a line ("pre-training") is one word.
@@ -34,8 +36,13 @@ function keepsHyphen(previous: string, line: string, words: ReadonlySet<string>)
   return COMPOUND_PREFIXES.has(left) && right.length >= 4 && !ORDINARY.has(`${left}${right}`);
 }
 
-// Lines of one quote. A hyphen at a line end is dropped when the next line goes on with a small letter, unless
-// keepsHyphen says it stays. A next line with a capital or a digit keeps the hyphen as it is.
+// A hyphen at a line end that belongs to a word: a letter or a digit stands before it. A dash with a blank before it
+// is a dash of its own.
+const WORD_HYPHEN = /[\p{L}\p{N}]-$/u;
+
+// Lines of one quote. A word hyphenated at a line end is joined to the next line without a blank: a small letter
+// drops the hyphen unless keepsHyphen says it stays; a capital or a digit keeps it ("COVID-" "19" is "COVID-19").
+// Any other line is joined with a blank.
 export function quoteFromLines(lines: readonly string[], words: ReadonlySet<string> = new Set()): string {
   let out = "";
   let previous = "";
@@ -44,14 +51,22 @@ export function quoteFromLines(lines: readonly string[], words: ReadonlySet<stri
     if (line === "") continue;
     if (out === "") {
       out = line;
-    } else if (previous.endsWith("-") && /^\p{Ll}/u.test(line)) {
+    } else if (WORD_HYPHEN.test(previous) && /^\p{Ll}/u.test(line)) {
       out = keepsHyphen(previous, line, words) ? out + line : out.slice(0, -1) + line;
+    } else if (WORD_HYPHEN.test(previous) && /^[\p{Lu}\p{N}]/u.test(line)) {
+      out += line;
     } else {
       out = `${out} ${line}`;
     }
     previous = line;
   }
-  return out;
+  return tightenMarks(out);
+}
+
+// No blank before a mark that ends a clause when a blank or the end follows it ("InfMem , a" is "InfMem, a", but
+// ".NET" stays), and no blank after an opening bracket.
+function tightenMarks(text: string): string {
+  return text.replace(/\s+([,.;:)\]])(?=\s|$)/g, "$1").replace(/([([])\s+/g, "$1");
 }
 
 function isPunctuation(c: string | undefined): boolean {
@@ -76,8 +91,8 @@ export function escapeQuote(text: string): string {
     else if (c === "*" || c === "$" || c === "<" || c === "`") escape = true;
     else if (c === "_") escape = !isWordChar(prev) || !isWordChar(next);
     else if (c === "#" || c === "-" || c === ">") escape = i === 0;
-    else if (c === "+") escape = i === 0 && next === " ";
-    else if (c === "[") escape = next === "[" || next === "^" || prev === "!" || (i === 0 && next === "!") || LINK_AHEAD.test(text.slice(i));
+    else if (c === "+") escape = i === 0 && (next === undefined || next === " " || next === "\t");
+    else if (c === "[") escape = next === "[" || next === "^" || prev === "!" || (i === 0 && next === "!") || LINK_AHEAD.test(text.slice(i)) || (i === 0 && DEFINITION_AHEAD.test(text));
     else if (c === "&") escape = ENTITY_AHEAD.test(text.slice(i));
     else if (c === "%") escape = prev === "%" || next === "%";
     else if (c === "=" || c === "~") escape = prev === c || next === c;

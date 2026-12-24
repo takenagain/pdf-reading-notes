@@ -55,6 +55,32 @@ describe("which note belongs to a PDF", () => {
     expect(vault.files.has("library/papers/DualPath notes 2.md")).toBe(true);
   });
 
+  it("does not take a note elsewhere for the PDF because it holds callouts to it, also after it was edited", async () => {
+    const { notes, vault } = setup({ "x/summary.md": "# Summary\n\n" + block });
+    expect(await notes.load(PDF)).toEqual([]);
+    vault.add("x/summary.md", vault.files.get("x/summary.md") + "\nedited\n");
+    vault.sync();
+    await notes.refresh("x/summary.md");
+    expect(notes.of(PDF)).toEqual([]);
+    expect(notes.noteOf(PDF)).toBeUndefined();
+    await notes.add(PDF, [item(1)]);
+    expect(vault.files.get("x/summary.md")).not.toContain("a quote");
+    expect(vault.files.get(NOTE)).toContain("a quote");
+  });
+
+  it("stops belonging to the PDF when the property is taken out by hand, but a missing metadata entry is not that", async () => {
+    const { notes, vault } = setup({ "x/list.md": '---\nannotates: "[[DualPath.pdf]]"\n---\n' + block });
+    expect((await notes.load(PDF)).map((w) => w.id)).toEqual(["b1"]);
+    vault.add("x/list.md", vault.files.get("x/list.md")?.replace(/annotates:.*\n/, "") ?? "");
+    vault.uncache("x/list.md");
+    await notes.refresh("x/list.md");
+    expect(notes.of(PDF).map((w) => w.id), "no entry yet").toEqual(["b1"]);
+    vault.sync();
+    await notes.refresh("x/list.md");
+    expect(notes.of(PDF), "entry without the property").toEqual([]);
+    expect(notes.noteOf(PDF)).toBeUndefined();
+  });
+
   it("only counts callouts that link to this PDF", async () => {
     const { notes } = setup({
       "x/mixed.md": '---\nannotates: "[[DualPath.pdf]]"\n---\n' + "> [!pdf|red] [[Other.pdf#page=1]]\n",
@@ -225,6 +251,15 @@ describe("renames", () => {
     expect(notes.of(moved)).toHaveLength(1);
   });
 
+  it("the annotations of a moved note name the note at its new path", async () => {
+    const { vault, notes } = setup();
+    await notes.add(PDF, [item(1, 1)]);
+    const moved = "library/books/DualPath.pdf";
+    vault.renamePdf(PDF, moved);
+    await notes.pdfMoved(PDF, moved);
+    expect(notes.of(moved).map((w) => w.note)).toEqual(["library/books/DualPath notes.md"]);
+  });
+
   it("moves the note at the default place along with the PDF", async () => {
     const { vault, notes } = setup();
     await notes.add(PDF, [item(1, 1)]);
@@ -272,6 +307,118 @@ describe("renames", () => {
     expect(await notes.comment(PDF, { ...a, note: moved }, "after move")).toBe(true);
     expect(await notes.undo(PDF)).toBe(true);
     expect(vault.files.get(moved)).not.toContain("after move");
+  });
+});
+
+describe("steps write the PDF's name as it is now", () => {
+  const moved = "library/books/Renamed.pdf";
+  const renamed = async (vault: FakeVault, notes: PdfNotes, rewrite: boolean) => {
+    vault.renamePdf(PDF, moved);
+    await notes.pdfMoved(PDF, moved);
+    if (rewrite) vault.rewriteLinks(PDF, moved);
+  };
+  // What a restart shows: a fresh reader of the same files.
+  const restarted = async (vault: FakeVault) => {
+    const reader = new PdfNotes(vault, rng(77));
+    await reader.loadAll([moved]);
+    return reader.of(moved);
+  };
+
+  it("a redo of an add after the rename writes the link to the new name", async () => {
+    const { vault, notes } = setup();
+    await notes.add(PDF, [item(1, 1)]);
+    expect(await notes.undo(PDF)).toBe(true);
+    await renamed(vault, notes, true);
+    expect(await notes.redo(moved)).toBe(true);
+    expect(vault.files.get("library/books/Renamed notes.md")).toContain("[[Renamed.pdf#page=1&selection=1,0,1,5|Page 1]]");
+    expect(await restarted(vault)).toHaveLength(1);
+  });
+
+  it("a removal taken back after the rename is shown after a restart", async () => {
+    const { vault, notes } = setup();
+    await notes.add(PDF, [item(1, 1)]);
+    const takeBack = await notes.remove(PDF, notes.of(PDF)[0]);
+    await renamed(vault, notes, true);
+    expect(await takeBack?.()).toBe(true);
+    expect(vault.files.get("library/books/Renamed notes.md")).toContain("[[Renamed.pdf#page=1&selection=1,0,1,5|Page 1]]");
+    expect(await restarted(vault)).toHaveLength(1);
+  });
+
+  it("a plain undo of a removal after the rename writes the new name and leaves the rest of the block as it was", async () => {
+    const { vault, notes } = setup();
+    await notes.add(PDF, [item(1, 1, "yellow", "quoted words")]);
+    await notes.comment(PDF, notes.of(PDF)[0], "a comment");
+    const before = vault.files.get(NOTE) ?? "";
+    await notes.remove(PDF, notes.of(PDF)[0]);
+    await renamed(vault, notes, true);
+    expect(await notes.undo(moved)).toBe(true);
+    const text = vault.files.get("library/books/Renamed notes.md") ?? "";
+    expect(text).toBe(before.replace(/\[\[DualPath\.pdf/g, "[[Renamed.pdf"));
+    expect(await restarted(vault)).toHaveLength(1);
+  });
+
+  it("the note as the change left it is put back with the new name, also when Obsidian has not rewritten its links", async () => {
+    const { vault, notes } = setup();
+    await notes.add(PDF, [item(1, 1)]);
+    await notes.add(PDF, [item(2, 1)]);
+    await renamed(vault, notes, false);
+    expect(await notes.undo(moved)).toBe(true);
+    const text = vault.files.get("library/books/Renamed notes.md") ?? "";
+    expect(text).not.toContain("[[DualPath.pdf#");
+    expect(await restarted(vault)).toHaveLength(1);
+  });
+
+  it("the note as the change left it is redone with the new name too", async () => {
+    const { vault, notes } = setup();
+    await notes.add(PDF, [item(1, 1)]);
+    expect(await notes.undo(PDF)).toBe(true);
+    await renamed(vault, notes, false);
+    expect(await notes.redo(moved)).toBe(true);
+    expect(vault.files.get("library/books/Renamed notes.md")).not.toContain("[[DualPath.pdf#");
+    expect(await restarted(vault)).toHaveLength(1);
+  });
+});
+
+describe("a line the user wrote right below a callout", () => {
+  // Without ">" and without a blank line, Markdown counts it as part of the quote; the plugin keeps it as the user's text.
+  const link = "[[DualPath.pdf#page=1&selection=1,0,1,5|Page 1]]";
+  const withoutId = `my text\n\n> [!pdf|green] ${link}\n> > a quote\n>\n> a comment\nmy own line\n`;
+  const withId = `my text\n\n> [!pdf|green] ${link}\n> > a quote\n>\n> a comment\n\n^abc123\nmy own line\n`;
+  // The line that stands right above the user's line: the callout's last line (its id line, if it has one).
+  const above = (text: string) => {
+    const lines = text.split("\n");
+    return lines[lines.indexOf("my own line") - 1];
+  };
+
+  for (const [name, text, last, edited] of [
+    ["a callout without an id", withoutId, "> a comment", "> changed"],
+    ["a callout with an id", withId, "^abc123", "^abc123"],
+  ] as const) {
+    it(`keeps the line after ${name} where it is, through every change`, async () => {
+      const { vault, notes } = setup({ [NOTE]: text });
+      const [w] = await notes.load(PDF);
+      expect(w.comment).toBe("a comment");
+      const now = () => vault.files.get(NOTE) ?? "";
+      expect(await notes.recolour(PDF, w, "red")).toBe(true);
+      expect(above(now()), "recolour").toBe(last);
+      expect(await notes.comment(PDF, notes.of(PDF)[0], "changed")).toBe(true);
+      expect(now(), "comment").toContain("my own line");
+      expect(above(now()), "comment").toBe(edited);
+      expect(await notes.undo(PDF)).toBe(true);
+      expect(await notes.undo(PDF)).toBe(true);
+      expect(now(), "undo").toBe(text);
+      expect(await notes.remove(PDF, notes.of(PDF)[0])).toBeDefined();
+      expect(now(), "remove").toContain("my own line");
+      expect(now(), "remove").not.toContain("a quote");
+    });
+  }
+
+  it("a new annotation goes in without moving that line", async () => {
+    const { vault, notes } = setup({ [NOTE]: withoutId });
+    await notes.load(PDF);
+    await notes.add(PDF, [item(2, 1, "blue", "next")]);
+    expect(above(vault.files.get(NOTE) ?? ""), "add").toBe("> a comment");
+    expect(notes.of(PDF)).toHaveLength(2);
   });
 });
 
@@ -486,6 +633,29 @@ describe("undo and redo", () => {
   });
 });
 
+describe("undo and redo wait for the changes asked for before them", () => {
+  it("an undo asked for while an add is on its way takes that add back, since the add was asked first", async () => {
+    const { notes } = setup();
+    const adding = notes.add(PDF, [item(1, 1)]);
+    const undone = notes.undo(PDF);
+    await adding;
+    expect(await undone).toBe(true);
+    expect(notes.of(PDF)).toEqual([]);
+  });
+
+  it("a redo asked after a recolour that was asked first finds the redo steps cleared by the recolour", async () => {
+    const { notes } = setup();
+    const [a] = await notes.add(PDF, [item(1, 1)]);
+    expect(await notes.recolour(PDF, a, "red")).toBe(true);
+    expect(await notes.undo(PDF)).toBe(true);
+    const recolouring = notes.recolour(PDF, a, "green");
+    const redone = notes.redo(PDF);
+    expect(await recolouring).toBe(true);
+    expect(await redone).toBe(false);
+    expect(notes.of(PDF).map((w) => w.colour)).toEqual(["green"]);
+  });
+});
+
 describe("refresh and load", () => {
   it("reads the property of a note again when its text did not change", async () => {
     const { vault, notes } = setup();
@@ -540,6 +710,21 @@ describe("deleting, and taking the deletion back", () => {
     expect(await back!()).toBe(true);
     expect(await notes.undo(PDF)).toBe(true);
     expect(notes.of(PDF).map((w) => w.quote)).toEqual(["first"]);
+  });
+
+  it("a removed block taken back into a note that is now CRLF gets the note's line endings", async () => {
+    const { vault, notes } = setup({ [NOTE]: '---\nannotates: "[[DualPath.pdf]]"\n---\n\nmine\n' });
+    await notes.load(PDF);
+    const [a] = await notes.add(PDF, [item(1, 1, "yellow", "quoted")]);
+    await notes.comment(PDF, a, "two\nlines");
+    await notes.remove(PDF, notes.of(PDF)[0]);
+    // The note is written again with CRLF line endings (an editor, or sync from another machine).
+    vault.add(NOTE, (vault.files.get(NOTE) ?? "").replace(/\n/g, "\r\n"));
+    vault.sync();
+    await notes.refresh(NOTE);
+    expect(await notes.undo(PDF)).toBe(true);
+    expect(vault.files.get(NOTE)).not.toMatch(/(^|[^\r])\n/);
+    expect(notes.of(PDF).map((w) => w.comment)).toEqual(["two\nlines"]);
   });
 
   it("gives undefined for an annotation that is gone, and false for a take back that undo did already", async () => {

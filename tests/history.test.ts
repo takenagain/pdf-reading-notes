@@ -3,6 +3,7 @@ import { type Change, History, textAfterStep } from "../src/history";
 
 const change = (before: string, after: string): Change => ({
   note: "n.md",
+  pdf: "a.pdf",
   before,
   after,
   undo: (text) => `${text}<undo>`,
@@ -41,15 +42,23 @@ describe("undo and redo order", () => {
 
 describe("textAfterStep", () => {
   const c = change("old text\n", "old text\n\n> new block\n");
+  const same = (text: string) => text;
 
   it("writes the stored text back byte for byte when the note is as the change left it", () => {
-    expect(textAfterStep(c, "old text\n\n> new block\n", true)).toBe("old text\n");
-    expect(textAfterStep(c, "old text\n", false)).toBe("old text\n\n> new block\n");
+    expect(textAfterStep(c, "old text\n\n> new block\n", true, same)).toBe("old text\n");
+    expect(textAfterStep(c, "old text\n", false, same)).toBe("old text\n\n> new block\n");
   });
 
   it("applies only the change's own edit when the note has changed since", () => {
-    expect(textAfterStep(c, "changed by sync\n\n> new block\n", true)).toBe("changed by sync\n\n> new block\n<undo>");
-    expect(textAfterStep(c, "changed by sync\n", false)).toBe("changed by sync\n<redo>");
+    expect(textAfterStep(c, "changed by sync\n\n> new block\n", true, same)).toBe("changed by sync\n\n> new block\n<undo>");
+    expect(textAfterStep(c, "changed by sync\n", false, same)).toBe("changed by sync\n<redo>");
+  });
+
+  it("writes the stored text through relink, in both directions", () => {
+    const names = (text: string) => text.replace(/OLD/g, "NEW");
+    const named = change("a OLD\n", "a OLD\n> new OLD\n");
+    expect(textAfterStep(named, "a OLD\n> new OLD\n", true, names)).toBe("a NEW\n");
+    expect(textAfterStep(named, "a OLD\n", false, names)).toBe("a NEW\n> new NEW\n");
   });
 });
 

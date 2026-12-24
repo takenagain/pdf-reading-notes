@@ -9,8 +9,11 @@ export class VaultHost implements NotesHost {
     return this.app.vault.getMarkdownFiles().map((file) => file.path);
   }
 
-  annotatesOf(note: string): string[] {
-    const raw: unknown = this.app.metadataCache.getCache(note)?.frontmatter?.annotates;
+  // Undefined while the metadata cache has no entry for the note yet; an entry without the property gives [].
+  annotatesOf(note: string): string[] | undefined {
+    const cache = this.app.metadataCache.getCache(note);
+    if (!cache) return undefined;
+    const raw: unknown = cache.frontmatter?.annotates;
     if (typeof raw === "string") return [raw];
     if (Array.isArray(raw)) return raw.filter((value): value is string => typeof value === "string");
     return [];

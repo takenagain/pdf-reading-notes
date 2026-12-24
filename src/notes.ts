@@ -1,12 +1,13 @@
 // The notes of the PDFs: which note belongs to a PDF, reading and writing its blocks, undo, renames, and the
 // signal that a PDF's annotations changed. Every write reads the note's text inside vault.process, so a change
 // made meanwhile by Obsidian or by sync is kept and only the own block changes.
-import { type Annotation, type Colour, type Written, placeToSub, samePlace, sortAnnotations } from "./annotation";
+import { type Annotation, type Colour, type Place, type Written, placeToSub, samePlace, sortAnnotations } from "./annotation";
 import { type Change, type Edit, History, textAfterStep } from "./history";
 import {
   type Block,
   eolOf,
   findBlock,
+  firstLink,
   insertBlock,
   linkParts,
   neighbours,
@@ -23,7 +24,7 @@ import { Signal } from "./signal";
 // the file manager. Only process writes a note; read and the metadata may lag behind the file.
 export interface NotesHost {
   notePaths(): string[]; // every Markdown file
-  annotatesOf(note: string): string[]; // raw values of the property "annotates"
+  annotatesOf(note: string): string[] | undefined; // raw values of the property "annotates"; undefined: no entry yet
   resolve(target: string, from: string): string | undefined; // the file a link points to, seen from a note
   linkTo(file: string, from: string, subpath: string, alias: string): string; // the link Obsidian makes
   exists(path: string): boolean;
@@ -174,11 +175,21 @@ export class PdfNotes {
     return this.loads.get(pdf) ?? this.read(pdf);
   }
 
+  // Every change of a PDF and every undo or redo of it runs one after the other, in the order they were asked for,
+  // with the history step of the change in the same entry. The step taken by an undo is then the one that was
+  // there when the undo was asked for, and a step that finds nothing to do is dropped before the next change pushes.
+  private onPdf<T>(pdf: string, job: (now: string) => Promise<T>): Promise<T> {
+    return this.queued(this.currentPdf(pdf), () => {
+      const now = this.currentPdf(pdf);
+      return job(now);
+    });
+  }
+
   async add(pdf: string, items: NewAnnotation[], height?: (a: Annotation) => number | undefined): Promise<Written[]> {
-    const now = this.currentPdf(pdf);
-    await this.ready(now);
-    // One at a time per PDF: two adds must not both find that there is no note yet.
-    return this.queued(now, () => this.addNow(now, items, height));
+    return this.onPdf(pdf, async (now) => {
+      await this.ready(now);
+      return this.addNow(now, items, height);
+    });
   }
 
   private async addNow(pdf: string, items: NewAnnotation[], height?: (a: Annotation) => number | undefined): Promise<Written[]> {
@@ -208,59 +219,65 @@ export class PdfNotes {
   }
 
   async recolour(pdf: string, target: Written, colour: Colour): Promise<boolean> {
-    const now = this.currentPdf(pdf);
-    await this.ready(now);
-    return this.finish(now, await this.recolourWith(now, target, colour));
+    return this.onPdf(pdf, async (now) => {
+      await this.ready(now);
+      return this.finish(now, await this.recolourWith(now, target, colour));
+    });
   }
 
   async comment(pdf: string, target: Written, text: string): Promise<boolean> {
-    const now = this.currentPdf(pdf);
-    await this.ready(now);
-    const value = normaliseComment(text);
-    const status = await this.change(now, target.note, (current, note) => {
-      const block = findBlock(readBlocks(current, note), target);
-      if (!block) return undefined;
-      if (block.comment === value) return "same";
-      const id = block.id !== "" ? block.id : this.freshId(current, note);
-      const after = rewriteBlock(current, block, { comment: value, id });
-      return {
-        after,
-        undo: (t) => this.editById(t, note, id, { comment: block.comment }),
-        redo: (t) => this.editById(t, note, id, { comment: value }),
-      };
+    return this.onPdf(pdf, async (now) => {
+      await this.ready(now);
+      const value = normaliseComment(text);
+      const status = await this.change(now, this.holder(now, target), (current, note) => {
+        const block = findBlock(readBlocks(current, note), target);
+        if (!block) return undefined;
+        if (block.comment === value) return "same";
+        const id = block.id !== "" ? block.id : this.freshId(current, note);
+        const after = rewriteBlock(current, block, { comment: value, id });
+        return {
+          after,
+          undo: (t) => this.editById(t, note, id, { comment: block.comment }, block.place),
+          redo: (t) => this.editById(t, note, id, { comment: value }, block.place),
+        };
+      });
+      return this.finish(now, status);
     });
-    return this.finish(now, status);
   }
 
   // Deletes the annotation. Undefined when it is gone; else a function that takes this deletion back, whatever was
   // changed after it. Once that ran, the deletion is no longer a step that undo takes back a second time.
   async remove(pdf: string, target: Written): Promise<(() => Promise<boolean>) | undefined> {
-    const now = this.currentPdf(pdf);
-    await this.ready(now);
-    const keep: { step?: Change } = {};
-    const status = await this.change(now, target.note, (current, note) => {
-      const block = findBlock(readBlocks(current, note), target);
-      if (!block) return undefined;
-      const raw = current.slice(block.from, block.to);
-      const annotation: Annotation = { id: block.id, colour: block.colour, place: block.place, quote: block.quote, comment: block.comment };
-      return {
-        after: removeBlock(current, block),
-        undo: (t) => this.reinsert(t, note, pdf, raw, annotation),
-        redo: (t) => this.removeFound(t, note, target),
-      };
-    }, keep);
-    if (status !== "done" || !keep.step) return undefined;
-    this.finish(now, status);
-    const step = keep.step;
-    return () => this.takeBack(now, step);
+    return this.onPdf(pdf, async (now) => {
+      await this.ready(now);
+      const keep: { step?: Change } = {};
+      const status = await this.change(now, this.holder(now, target), (current, note) => {
+        const block = findBlock(readBlocks(current, note), target);
+        if (!block) return undefined;
+        const raw = current.slice(block.from, block.to);
+        const annotation: Annotation = { id: block.id, colour: block.colour, place: block.place, quote: block.quote, comment: block.comment };
+        return {
+          after: removeBlock(current, block),
+          // The steps look up the names when they run: the PDF and the note may have been renamed since.
+          undo: (t) => this.reinsert(t, this.currentPath(note), this.currentPdf(now), raw, annotation),
+          redo: (t) => this.removeFound(t, note, target),
+        };
+      }, keep);
+      if (status !== "done" || !keep.step) return undefined;
+      this.finish(now, status);
+      const step = keep.step;
+      return () => this.takeBack(now, step);
+    });
   }
 
   // Takes back one change that the caller undid itself, with its own edit on the note as it is now.
-  private async takeBack(pdf: string, step: Change): Promise<boolean> {
-    if (!this.historyOf(pdf).undone(step)) return false;
-    const status = await this.apply(step, true);
-    if (status === "done") this.changed.emit(this.currentPdf(pdf));
-    return status === "done";
+  private takeBack(pdf: string, step: Change): Promise<boolean> {
+    return this.onPdf(pdf, async (now) => {
+      if (!this.historyOf(now).undone(step)) return false;
+      const status = await this.apply(step, true);
+      if (status === "done") this.changed.emit(now);
+      return status === "done";
+    });
   }
 
   async undo(pdf: string): Promise<boolean> {
@@ -281,7 +298,7 @@ export class PdfNotes {
         return;
       }
       const old = this.notes.get(path);
-      if (!old && readBlocks(text, path).length === 0 && this.host.annotatesOf(path).length === 0) return;
+      if (!old && readBlocks(text, path).length === 0 && (this.host.annotatesOf(path) ?? []).length === 0) return;
       const before = old ? this.pdfsOf(old.blocks, path, old.annotates) : [];
       this.remember(path, text);
       const now = this.notes.get(path);
@@ -305,7 +322,8 @@ export class PdfNotes {
     const state = this.notes.get(from);
     if (state) {
       this.notes.delete(from);
-      this.notes.set(to, state);
+      // The blocks name the note they are in, so they name the new path too.
+      this.notes.set(to, { ...state, blocks: state.blocks.map((b) => ({ ...b, note: to })) });
     }
     for (const history of this.histories.values()) history.moveNote(from, to);
   }
@@ -331,7 +349,9 @@ export class PdfNotes {
     if (note !== undefined && note === this.defaultNote(from) && !this.host.exists(this.defaultNote(to))) {
       const target = this.freePath(this.defaultNote(to));
       await this.queued(note, () => this.host.move(note, target));
-      this.noteMoved(note, target);
+      // A note that is gone (its deletion not yet seen) did not move: its state goes, not the state at the new path.
+      if (this.host.exists(target)) this.noteMoved(note, target);
+      else this.forget(note);
     }
     this.changed.emit(to);
   }
@@ -345,6 +365,8 @@ export class PdfNotes {
     return [...parts, name].join("/");
   }
 
+  // The notes that may belong to the PDF: the ones whose property names it, the one at the default place, and the
+  // ones read so far that name it.
   private candidates(pdf: string): string[] {
     const found = new Set<string>();
     for (const path of this.host.notePaths()) {
@@ -353,18 +375,20 @@ export class PdfNotes {
     const defaultPath = this.defaultNote(pdf);
     if (this.host.exists(defaultPath)) found.add(defaultPath);
     for (const [path, state] of this.notes) {
-      if (state.blocks.some((b) => this.pointsTo(b, path, pdf))) found.add(path);
+      if (state.annotates.includes(pdf)) found.add(path);
     }
     return [...found];
   }
 
-  // The PDFs the property names. The metadata cache comes after the file: right after a rename of the note or the
-  // PDF it has no entry, or a name that no longer resolves. Then the PDFs the note had before stay, while they exist.
+  // The PDFs the property names. No entry in the metadata cache yet is not the same as an entry without the
+  // property: the PDFs the note had stay (while they exist). An entry without the property names none. A name
+  // that no longer resolves right after a rename of the PDF also keeps the PDFs the note had.
   private annotatesOf(note: string, previous: readonly string[] = []): string[] {
     const raws = this.host.annotatesOf(note);
+    if (raws === undefined) return previous.filter((p) => this.host.exists(p));
     const found = raws.map((raw) => this.host.resolve(linkParts(raw)?.target ?? raw.trim(), note));
     const known = found.filter((p): p is string => p !== undefined);
-    const lagging = raws.length === 0 || known.length < raws.length;
+    const lagging = known.length < raws.length;
     return unique([...known, ...(lagging ? previous.filter((p) => this.host.exists(p)) : [])]);
   }
 
@@ -389,10 +413,15 @@ export class PdfNotes {
     return unique([...fromBlocks, ...annotates]);
   }
 
+  // A note belongs to a PDF when its property names it, or when it is the note at the default place and holds callouts
+  // that link to the PDF (a note whose property was damaged by hand). A note elsewhere with such callouts does not.
   private notesOf(pdf: string): { path: string; state: NoteState }[] {
     const defaultPath = this.defaultNote(pdf);
     const belonging = [...this.notes]
-      .filter(([path, state]) => state.annotates.includes(pdf) || state.blocks.some((b) => this.pointsTo(b, path, pdf)))
+      .filter(
+        ([path, state]) =>
+          state.annotates.includes(pdf) || (path === defaultPath && state.blocks.some((b) => this.pointsTo(b, path, pdf))),
+      )
       .map(([path, state]) => ({ path, state }));
     return belonging.sort((a, b) => {
       const byDefault = Number(a.path !== defaultPath) - Number(b.path !== defaultPath);
@@ -441,8 +470,21 @@ export class PdfNotes {
     return status === "done" || status === "same";
   }
 
+  // The note that holds the annotation, by its block id: the first of the notes of the PDF in the order they are
+  // shown in, so that a change goes where the annotation is shown (a copy of the note from a sync conflict may hold
+  // the same id). Else the note the caller named, if it belongs to the PDF; undefined when it does not.
+  private holder(pdf: string, target: Written): string | undefined {
+    const shown = this.notesOf(pdf);
+    if (target.id !== "") {
+      const found = shown.find(({ state }) => state.blocks.some((b) => b.id === target.id));
+      if (found) return found.path;
+    }
+    const note = this.currentPath(target.note);
+    return shown.some(({ path }) => path === note) ? note : undefined;
+  }
+
   private recolourWith(pdf: string, target: Written, colour: Colour): Promise<Status> {
-    return this.change(pdf, target.note, (current, note) => {
+    return this.change(pdf, this.holder(pdf, target), (current, note) => {
       const block = findBlock(readBlocks(current, note), target);
       if (!block) return undefined;
       if (block.colour === colour) return "same";
@@ -450,8 +492,8 @@ export class PdfNotes {
       const old = block.colour;
       return {
         after: rewriteBlock(current, block, { colour, id }),
-        undo: (t) => this.editById(t, note, id, { colour: old }),
-        redo: (t) => this.editById(t, note, id, { colour }),
+        undo: (t) => this.editById(t, note, id, { colour: old }, block.place),
+        redo: (t) => this.editById(t, note, id, { colour }, block.place),
       };
     });
   }
@@ -459,7 +501,14 @@ export class PdfNotes {
   // Runs one change on the note, serialised with the other changes of the note. The plan is made from the text
   // that vault.process hands over, so nothing written meanwhile is lost. The note's path is looked up when the
   // change runs, because a rename of the PDF may have moved the note meanwhile.
-  private change(pdf: string, note: string, plan: (text: string, path: string) => Plan | "same" | undefined, keep?: { step?: Change }): Promise<Status> {
+  private change(
+    pdf: string,
+    note: string | undefined,
+    plan: (text: string, path: string) => Plan | "same" | undefined,
+    keep?: { step?: Change },
+  ): Promise<Status> {
+    // No note of the PDF holds the annotation: nothing to change.
+    if (note === undefined) return Promise.resolve("absent");
     return this.queued(note, async (): Promise<Status> => {
       const path = this.currentPath(note);
       let outcome: Plan | "same" | undefined;
@@ -478,7 +527,7 @@ export class PdfNotes {
       // The note may have been renamed while the write ran: its state and its step are kept under the new path.
       const now = this.currentPath(path);
       this.remember(now, after, true);
-      const step: Change = { note: now, before, after, undo: outcome.undo, redo: outcome.redo };
+      const step: Change = { note: now, pdf, before, after, undo: outcome.undo, redo: outcome.redo };
       if (keep) keep.step = step;
       this.historyOf(pdf).push(step);
       return "done";
@@ -487,18 +536,20 @@ export class PdfNotes {
 
   // Takes the next step and writes it. A step that finds nothing to change is dropped, and the one before it is
   // tried, so that one key press does something visible while there is a step that can.
-  private async replay(pdf: string, undo: boolean): Promise<boolean> {
-    const history = this.historyOf(pdf);
-    for (;;) {
-      const change = undo ? history.takeUndo() : history.takeRedo();
-      if (!change) return false;
-      const status = await this.apply(change, undo);
-      if (status === "done") {
-        this.changed.emit(this.currentPdf(pdf));
-        return true;
+  private replay(pdf: string, undo: boolean): Promise<boolean> {
+    return this.onPdf(pdf, async (now) => {
+      const history = this.historyOf(now);
+      for (;;) {
+        const change = undo ? history.takeUndo() : history.takeRedo();
+        if (!change) return false;
+        const status = await this.apply(change, undo);
+        if (status === "done") {
+          this.changed.emit(now);
+          return true;
+        }
+        history.discardTaken(undo);
       }
-      history.discardTaken(undo);
-    }
+    });
   }
 
   // Writes one step of the history, or its undo, on the note as it is now.
@@ -506,8 +557,9 @@ export class PdfNotes {
     return this.queued(change.note, async (): Promise<Status> => {
       const path = this.currentPath(change.note);
       let changed = false;
+      const relink = (text: string) => this.relinkOldNames(text, path, this.currentPdf(change.pdf));
       const after = await this.host.process(path, (current) => {
-        const next = textAfterStep(change, current, undo);
+        const next = textAfterStep(change, current, undo, relink);
         changed = next !== current;
         return next;
       });
@@ -552,10 +604,12 @@ export class PdfNotes {
     const ids = added.map((a) => a.id);
     this.historyOf(pdf).push({
       note: path,
+      pdf,
       before,
       after,
       undo: (t) => this.removeAll(t, path, ids),
-      redo: (t) => this.insertAll(t, path, pdf, added, height),
+      // The steps look up the names when they run: the PDF and the note may have been renamed since.
+      redo: (t) => this.insertAll(t, this.currentPath(path), this.currentPdf(pdf), added, height),
     });
     return readBlocks(after, path).filter((b) => ids.includes(b.id));
   }
@@ -588,8 +642,10 @@ export class PdfNotes {
     return block ? removeBlock(text, block) : text;
   }
 
-  private editById(text: string, note: string, id: string, change: { colour?: Colour; comment?: string }): string {
-    const block = readBlocks(text, note).find((b) => b.id === id);
+  // The block with the id; a block that has no id in the text (its id was not written) is the one at the place.
+  private editById(text: string, note: string, id: string, change: { colour?: Colour; comment?: string }, place: Place): string {
+    const blocks = readBlocks(text, note);
+    const block = (id !== "" ? blocks.find((b) => b.id === id) : undefined) ?? blocks.find((b) => b.id === "" && samePlace(b.place, place));
     return block ? rewriteBlock(text, block, change) : text;
   }
 
@@ -597,7 +653,29 @@ export class PdfNotes {
     if (a.id !== "" && readBlocks(text, note).some((b) => b.id === a.id)) return text;
     const blocks = readBlocks(text, note).filter((b) => this.pointsTo(b, note, pdf));
     const { before, after } = neighbours(blocks, a);
-    return insertBlock(text, raw, before, after);
+    // The block was written with the line endings the note had then; it takes those of the note as it is now.
+    const block = this.relinkTitle(raw, 0, note, pdf).split(/\r?\n/).join(eolOf(text));
+    return insertBlock(text, block, before, after);
+  }
+
+  // The link in the title line of a callout that starts at an offset, made to the PDF as it is called now. Only the
+  // link changes; a link that already points to the PDF stays as it is.
+  private relinkTitle(text: string, at: number, note: string, pdf: string): string {
+    const end = text.indexOf("\n", at);
+    const link = firstLink(text.slice(at, end < 0 ? text.length : end));
+    if (!link || this.host.resolve(link.target, note) === pdf) return text;
+    const made = this.host.linkTo(pdf, note, link.sub === "" ? "" : `#${link.sub}`, link.alias);
+    return text.slice(0, at + link.from) + made + text.slice(at + link.to);
+  }
+
+  // The text with the links of its callouts that name the PDF by an old name written to the name it has now.
+  private relinkOldNames(text: string, note: string, pdf: string): string {
+    let out = text;
+    // From the last callout to the first: a change to one does not move the offsets of the ones before it.
+    for (const block of readBlocks(text, note).reverse()) {
+      if (this.pointsTo(block, note, pdf)) out = this.relinkTitle(out, block.from, note, pdf);
+    }
+    return out;
   }
 
   private async createNote(pdf: string): Promise<string> {
