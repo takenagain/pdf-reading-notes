@@ -238,6 +238,20 @@ describe("renames", () => {
     expect(notes.of(moved)[0].comment).toBe("typed in the race");
   });
 
+  it("does not send changes to a new note that took the path of a moved one", async () => {
+    const { vault, notes } = setup();
+    const [a] = await notes.add(PDF, [item(1, 1)]);
+    const moved = "library/elsewhere/Notes.md";
+    vault.files.set(moved, vault.files.get(NOTE) ?? "");
+    vault.files.delete(NOTE);
+    notes.noteMoved(NOTE, moved);
+    vault.files.set(NOTE, '---\nannotates: "[[DualPath.pdf]]"\n---\n' + "> [!pdf|red] [[DualPath.pdf#page=2]]\n> new\n\n^zz9\n");
+    await notes.refresh(NOTE);
+    expect(await notes.comment(PDF, { ...a, note: NOTE, id: "zz9" }, "for the new note")).toBe(true);
+    expect(vault.files.get(NOTE)).toContain("for the new note");
+    expect(vault.files.get(moved)).not.toContain("for the new note");
+  });
+
   it("follows a note that was moved, with its undo steps", async () => {
     const { vault, notes } = setup();
     const [a] = await notes.add(PDF, [item(1, 1)]);

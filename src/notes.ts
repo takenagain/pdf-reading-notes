@@ -260,6 +260,7 @@ export class PdfNotes {
 
   // After an own write the PDFs the note names are kept: the metadata cache may not have caught up yet.
   private remember(path: string, text: string, own = false): void {
+    this.moves.delete(path); // a file at a path that was left is a new file
     const annotates = own && this.notes.has(path) ? (this.notes.get(path)?.annotates ?? []) : this.annotatesOf(path);
     this.notes.set(path, { text, blocks: readBlocks(text, path), annotates });
   }
@@ -468,6 +469,7 @@ export class PdfNotes {
     const link = this.host.linkTo(pdf, path, "", "");
     const frontmatter = `---\nannotates: "${link.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"\n---\n`;
     await this.host.create(path, frontmatter);
+    this.moves.delete(path);
     this.notes.set(path, { text: frontmatter, blocks: [], annotates: [pdf] });
     return path;
   }
