@@ -14,6 +14,8 @@ import { isTouchScreen } from "./touch";
 import { type PdfPage, type PdfViewer, type SelectedPart, viewerOf } from "./viewer";
 import { widenPart } from "./widen";
 
+const HEADER_ACTION = "prn-header-action"; // the class of the buttons in the header of a PDF tab
+
 // The highlights of one open PDF tab: what paints them, and the bar of its selection. The PDF's path is read
 // from the view each time, so a rename of the open PDF is followed at once.
 interface Session {
@@ -97,6 +99,9 @@ export default class PdfReadingNotes extends Plugin {
     for (const session of this.sessions.values()) this.dispose(session);
     this.sessions.clear();
     this.card.close();
+    // The header buttons belong to the PDF tabs, which stay open: they are taken away here too, or every reload
+    // of the plugin (an update, a disable) would leave one more set on each tab.
+    for (const el of Array.from(document.querySelectorAll(`.${HEADER_ACTION}`))) el.remove();
   }
 
   // Attaches to every PDF tab, and sees which PDF is the active one.
@@ -177,8 +182,16 @@ export default class PdfReadingNotes extends Plugin {
     this.flushFlash();
   }
 
+  // The panels as they are drawn. A panel in the background (a collapsed sidebar) can be deferred: Obsidian gives it a
+  // placeholder view until it is shown, and the panel draws itself then.
+  private livePanels(): PanelView[] {
+    const panels: PanelView[] = [];
+    for (const leaf of this.app.workspace.getLeavesOfType(PANEL_VIEW)) if (leaf.view instanceof PanelView) panels.push(leaf.view);
+    return panels;
+  }
+
   private refreshPanels(): void {
-    for (const leaf of this.app.workspace.getLeavesOfType(PANEL_VIEW)) (leaf.view as PanelView).refresh();
+    for (const panel of this.livePanels()) panel.refresh();
   }
 
   // The buttons go away with the view: a removal registered on the plugin would keep the closed view in memory.
@@ -187,6 +200,7 @@ export default class PdfReadingNotes extends Plugin {
     this.headed.add(view);
     const add = (icon: string, title: string, onClick: () => void): void => {
       const el = view.addAction(icon, title, onClick);
+      el.addClass(HEADER_ACTION);
       view.register(() => el.remove());
     };
     add("list", "Notes of this PDF", () => this.run(() => this.openPanel()));
@@ -339,7 +353,7 @@ export default class PdfReadingNotes extends Plugin {
     if (!pdf) return;
     // With a mouse the cursor goes into the comment; on a touch screen the keyboard stays shut until the comment is tapped.
     this.openCard(view, pdf, tap.annotation, !isTouchScreen(view.containerEl.ownerDocument), tap.box);
-    for (const leaf of this.app.workspace.getLeavesOfType(PANEL_VIEW)) (leaf.view as PanelView).reveal(tap.annotation);
+    for (const panel of this.livePanels()) panel.reveal(tap.annotation);
   }
 
   private openCard(view: FileView, pdf: string, target: Written, focus: boolean, anchor?: Box): void {
