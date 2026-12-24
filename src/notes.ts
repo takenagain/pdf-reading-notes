@@ -601,6 +601,12 @@ export class PdfNotes {
 
   // Undefined when the note is gone. One change for all the items, so that one undo takes them all back.
   private async insertInto(pdf: string, path: string, items: NewAnnotation[], height?: (a: Annotation) => number | undefined): Promise<Written[] | undefined> {
+    const heights = new Map<string, number | undefined>(); // by place, as they were on the page
+    const measure = (a: Annotation): number | undefined => {
+      const place = placeToSub(a.place);
+      if (!heights.has(place)) heights.set(place, height?.(a));
+      return heights.get(place);
+    };
     let added: Annotation[] = [];
     let before = "";
     const after = await this.host.process(path, (current) => {
@@ -611,30 +617,35 @@ export class PdfNotes {
         taken.add(id);
         return { ...item, id };
       });
-      return this.insertAll(current, path, pdf, added, height);
+      return this.insertAll(current, path, pdf, added, measure);
     });
     if (after === undefined) return undefined;
     this.remember(path, after, true);
+    this.historyOf(pdf).push({ note: path, pdf, before, after, ...this.insertion(pdf, path, added, heights) });
     const ids = added.map((a) => a.id);
-    this.historyOf(pdf).push({
-      note: path,
-      pdf,
-      before,
-      after,
-      undo: (t) => this.removeAll(t, path, ids),
-      // The steps look up the names when they run: the PDF and the note may have been renamed since.
-      redo: (t) => this.insertAll(t, this.currentPath(path), this.currentPdf(pdf), added, height),
-    });
     return readBlocks(after, path).filter((b) => ids.includes(b.id));
   }
 
-  private insertAll(text: string, note: string, pdf: string, list: readonly Annotation[], height?: (a: Annotation) => number | undefined): string {
+  // The edits of an insertion's undo step. They get the heights that were measured, not the function that measures
+  // them: that one holds the PDF's viewer, which would then stay in memory as long as the step, long after the PDF
+  // was closed. It is a method of its own because functions made in one place share all that any of them uses.
+  private insertion(pdf: string, path: string, added: readonly Annotation[], heights: ReadonlyMap<string, number | undefined>): Pick<Plan, "undo" | "redo"> {
+    const ids = added.map((a) => a.id);
+    return {
+      undo: (t) => this.removeAll(t, path, ids),
+      // The steps look up the names when they run: the PDF and the note may have been renamed since.
+      redo: (t) => this.insertAll(t, this.currentPath(path), this.currentPdf(pdf), added, (a) => heights.get(placeToSub(a.place))),
+    };
+  }
+
+  private insertAll(text: string, note: string, pdf: string, list: readonly Annotation[], height: (a: Annotation) => number | undefined): string {
     let out = text;
     for (const a of list) {
-      if (a.id !== "" && readBlocks(out, note).some((b) => b.id === a.id)) continue;
+      const blocks = readBlocks(out, note);
+      if (a.id !== "" && blocks.some((b) => b.id === a.id)) continue;
       const link = this.host.linkTo(pdf, note, `#${placeToSub(a.place)}`, `Page ${a.place.page}`);
-      const blocks = readBlocks(out, note).filter((b) => this.pointsTo(b, note, pdf));
-      const { before, after } = neighbours(blocks, a, height);
+      const own = blocks.filter((b) => this.pointsTo(b, note, pdf));
+      const { before, after } = neighbours(own, a, height);
       out = insertBlock(out, renderBlock(a, link, eolOf(out)), before, after);
     }
     return out;

@@ -179,7 +179,9 @@ export default class PdfReadingNotes extends Plugin {
     session.painter.destroy();
     session.bar.destroy();
     session.stopArea?.();
-    if (this.cardView === session.view) this.card.close();
+    if (this.cardView !== session.view) return;
+    this.card.close();
+    this.cardView = undefined;
   }
 
   private repaint(pdf: string): void {
