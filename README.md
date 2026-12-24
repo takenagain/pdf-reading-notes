@@ -10,36 +10,39 @@ An Obsidian plugin for highlighting and commenting PDFs in the built-in PDF view
 - Note on a page: a note that is not tied to any text. Its card opens at once, with the cursor in the comment.
 - The three page actions are also in the "More options" menu of a PDF tab, for a narrow window.
 - Click a highlight to open a small card: change the colour, write or edit the comment, copy a link, open the note, or delete.
-- A small speech bubble at the end of a highlight, area or note on a page means it has a comment. Click the highlight to read or change it.
+- A speech bubble in the margin of the page, beside the end of a highlight, area or note on the page, means it has a comment. Hover it to read the start of the comment; click it or the highlight to open the card. A highlight with a comment has a thin line under it in its colour.
 - A side panel lists every annotation of the open PDF, grouped by page. Click a quote to jump to it; click a comment to edit it.
 - Undo and redo (Mod+z and Mod+Shift+z) for colour changes, comments, and deletes. A deletion shows a notice with an Undo button.
-- A change that cannot be written (a read-only note, a note that another program changed) shows a notice. A comment whose annotation is gone is given back in the notice.
+- A change that cannot be written (a read-only note, a note that another program changed) shows a notice. A comment that could not be saved, or whose annotation is gone, is given back in the notice.
 - Renaming a PDF or its note in Obsidian keeps the links and the note association.
+
+"Open note" and "Open in note" show the note in its tab when it is open already, else in a new tab; the PDF's tab stays where it is.
 
 Commands are available in the command palette under "PDF Reading Notes": highlight selection, comment selection, mark an area, note on this page, open the notes of this PDF, open the panel, undo, redo.
 
 ## Using it on Mac and iPad
 
-Mac: works in the built-in PDF viewer in the desktop app.
+Mac: works in the built-in PDF viewer of the desktop app, in light and dark themes.
 
-iPad: the plugin runs in the Obsidian app for iPad. Select text with touch, then use the bar. The notes are ordinary files in the vault. The touch path was run on Obsidian's iOS code path in a web view on a Mac, with a tablet and a phone screen size; it has not been run on a real iPad, so finger, pencil, system menu and keyboard behaviour on the device are not confirmed.
+iPad: the plugin is written for the Obsidian app on iPad: select text with touch, then use the bar. The notes are ordinary files in the vault. The touch path was tried on Obsidian's iPad code on a Mac, with a tablet and a phone screen size; it has not been tried on a device.
 
-On a touch screen the bar sits at the lower edge, above Obsidian's own bar, and wraps into two rows on a phone. The card is a bottom sheet above the keyboard. Fields are 16px, so the page does not zoom when one is focused.
+On a touch screen the bar sits at the lower edge, above Obsidian's own bar, and wraps into two rows on a phone. The card is a bottom sheet above the keyboard. Fields are 16px, so the page does not zoom when one is focused. Bubbles and their taps are larger there (20 px, and a 44 px hit area).
 
 ## Note format
 
-One PDF gets one note, placed where the user chooses. Each annotation is a callout:
+One PDF gets one note, beside the PDF: `papers/skill routing.pdf` has `papers/skill routing notes.md`. Each annotation is a callout. This is what the plugin writes for a highlight with a comment:
 
 ```markdown
 ---
-annotates: "[[dualpath.pdf]]"
+annotates: "[[skill routing.pdf]]"
 ---
 
-> [!pdf|green] [[dualpath.pdf#page=1&selection=67,0,67,45|Page 1]]
-> > We present DualPath, an inference system that ...
-> Comment text, if any.
+> [!pdf|green] [[skill routing.pdf#page=1&selection=40,0,46,7|Page 1]]
+> > We formalize this as the Compositional Skill Routing problem
+>
+> Look at this comment.
 
-^cdkm6p
+^vskacf
 ```
 
 - The callout type is `pdf`; the colour is one of yellow, green, blue, red, purple.
@@ -51,7 +54,7 @@ annotates: "[[dualpath.pdf]]"
 
 Text you write yourself in the note is left alone.
 
-To remove an annotation by hand, delete its callout (all its lines, the quote and any comment) and the `^id` line below it. Once the note is saved, the highlight is no longer painted. The steps were not run in the test copy for this version: check the result in Live Preview and in Source mode before you rely on it.
+To remove an annotation by hand, delete its callout (all its lines, the quote and any comment) and the `^id` line below it. The highlight is no longer painted once the note is saved.
 
 ## Limits
 
@@ -63,7 +66,7 @@ To remove an annotation by hand, delete its callout (all its lines, the quote an
 - Two notes that both name the same PDF both show in the panel.
 - Text that runs in another direction than the selection (a stamp in the margin) is left out of a quote, and is not painted.
 - A word set in small capitals can come out with a blank inside it: "SkillWeaver" set in small capitals is quoted as "SKILLWEAVER" at the default zoom, and some zoom levels show "S KILL W EAVER". The plugin cannot tell that blank from a real word space safely, so the blank is kept.
-- The changes of this version were checked on the Mac with a mouse. The touch behaviour (the keyboard for an area and for a note on a page, the card's sheet) was not checked on a phone or tablet.
+- A selection dragged into a vertical stamp in the margin selects the whole page, as Obsidian does itself. A click on a highlight or a bubble opens its card; a drag does not.
 
 ## Development
 
