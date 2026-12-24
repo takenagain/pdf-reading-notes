@@ -9,16 +9,22 @@ export interface WidenedPart {
 }
 
 // A selection in Obsidian's numbers, widened to whole words, with the quote lines that follow it.
-// texts[i] is the text of text item i of the page. The lines are the quote's lines before the change;
-// the letters the widening adds are put on the first and the last line.
-export function widenPart(texts: readonly string[], selection: Selection, lines: readonly string[]): WidenedPart {
+// texts[i] is the text of text item i of the page; breaks[i] is true when item i starts a line, so that a word
+// does not run on from the line above. The lines are the quote's lines before the change; the letters the
+// widening adds are put on the first and the last line.
+export function widenPart(
+  texts: readonly string[],
+  selection: Selection,
+  lines: readonly string[],
+  breaks: readonly boolean[] = [],
+): WidenedPart {
   const starts: number[] = [];
-  let length = 0;
-  for (const text of texts) {
-    starts.push(length);
-    length += text.length;
-  }
-  const pageText = texts.join("");
+  let pageText = "";
+  texts.forEach((text, i) => {
+    if (i > 0 && breaks[i]) pageText += "\n";
+    starts.push(pageText.length);
+    pageText += text;
+  });
   const [first, firstOffset, last, lastOffset] = selection;
   const from = (starts[first] ?? 0) + firstOffset;
   const to = (starts[last] ?? 0) + lastOffset;

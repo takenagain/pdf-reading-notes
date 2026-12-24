@@ -38,4 +38,11 @@ describe("widenPart", () => {
     expect(out.selection).toEqual([0, 0, 0, 11]);
     expect(out.lines).toEqual(["Hello world"]);
   });
+
+  it("does not join a word across a line break: the heading above is not part of the word", () => {
+    // "INTRODUCTION" ends its line, "Large" starts the next one: the selection starts inside "Large".
+    const out = widenPart(["INTRODUCTION", "Large Language"], [1, 1, 1, 14], ["arge Language"], [false, true]);
+    expect(out.selection).toEqual([1, 0, 1, 14]);
+    expect(out.lines).toEqual(["Large Language"]);
+  });
 });
