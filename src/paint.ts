@@ -3,12 +3,12 @@ import { area, contains, inPercent, joinLines, relativeTo, type Box } from "./bo
 import { Signal } from "./signal";
 import type { PdfPage, PdfViewer } from "./viewer";
 
-// One mark on a page: a line of a selection, an area, or the note on the page. Boxes are in percent.
+// One element on a page: a line of a selection, an area, the note on the page, or the dot of a comment.
+// Boxes are in percent of the page.
 interface Mark {
   annotation: Annotation;
-  kind: string;
+  kind: "prn-hl" | "prn-area" | "prn-mark" | "prn-dot";
   box?: Box;
-  dot: boolean; // a small dot at the end, for a comment
 }
 
 // A click on a highlight: the annotation, and where its mark is on the screen.
@@ -58,43 +58,38 @@ export class Painter {
       const { selection, rect } = annotation.place;
       const hasComment = annotation.comment !== "";
       if (selection) {
-        const lines = joinLines(selectionBoxes(items, selection).map((box) => relativeTo(box, frame)));
-        lines.forEach((line, i) => {
-          const dot = i === lines.length - 1 && hasComment;
-          marks.push({ annotation, kind: "prn-hl", box: inPercent(line, size), dot });
-        });
+        const boxes = selectionBoxes(items, selection).map((box) => relativeTo(box, frame));
+        for (const line of joinLines(boxes)) marks.push({ annotation, kind: "prn-hl", box: inPercent(line, size) });
+        // The dot marks where the selection ends, which is the last piece of text, not the last line on the page.
+        const end = boxes.at(-1);
+        if (end && hasComment) marks.push({ annotation, kind: "prn-dot", box: inPercent(dotAt(end), size) });
       } else if (rect) {
-        marks.push({ annotation, kind: "prn-area", box: inPercent(page.toView(rect), size), dot: hasComment });
+        const local = page.toView(rect);
+        marks.push({ annotation, kind: "prn-area", box: inPercent(local, size) });
+        if (hasComment) marks.push({ annotation, kind: "prn-dot", box: inPercent(dotAt(local), size) });
       } else {
-        marks.push({ annotation, kind: "prn-mark", dot: false });
+        marks.push({ annotation, kind: "prn-mark" });
       }
     }
 
     const fragment = layer.ownerDocument.createDocumentFragment();
-    for (const mark of marks) fragment.append(...this.elementsOf(mark));
+    for (const mark of marks) fragment.append(this.elementOf(mark));
     layer.append(fragment);
   }
 
-  private elementsOf({ annotation, kind, box, dot }: Mark): HTMLElement[] {
-    const doc = this.viewer.el.ownerDocument;
-    const el = doc.createElement("div");
-    el.className = `prn-hit ${kind} prn-${annotation.colour}`;
-    this.owner.set(el, annotation);
-    const out = [el];
+  private elementOf({ annotation, kind, box }: Mark): HTMLElement {
+    const el = this.viewer.el.ownerDocument.createElement("div");
+    el.className = kind === "prn-dot" ? `prn-dot prn-${annotation.colour}` : `prn-hit ${kind} prn-${annotation.colour}`;
+    if (kind !== "prn-dot") this.owner.set(el, annotation);
     if (box) {
       el.style.left = `${box.left}%`;
       el.style.top = `${box.top}%`;
-      el.style.width = `${box.right - box.left}%`;
-      el.style.height = `${box.bottom - box.top}%`;
+      if (kind !== "prn-dot") {
+        el.style.width = `${box.right - box.left}%`;
+        el.style.height = `${box.bottom - box.top}%`;
+      }
     }
-    if (box && dot) {
-      const mark = doc.createElement("div");
-      mark.className = `prn-dot prn-${annotation.colour}`;
-      mark.style.left = `${box.right}%`;
-      mark.style.top = `${(box.top + box.bottom) / 2}%`;
-      out.push(mark);
-    }
-    return out;
+    return el;
   }
 
   // The highlight under the pointer with the smallest area, so the inner one of two is the one taken.
@@ -110,6 +105,12 @@ export class Painter {
     }
     if (best) this.taps.emit(best);
   }
+}
+
+// The dot of a comment: at the right end of a box, in the middle of its height.
+function dotAt(box: Box): Box {
+  const mid = (box.top + box.bottom) / 2;
+  return { left: box.right, top: mid, right: box.right, bottom: mid };
 }
 
 function layerOf(page: PdfPage): HTMLElement {
