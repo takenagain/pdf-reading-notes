@@ -15,6 +15,7 @@ const GAP = 8; // between the bar and the text, and from the edge of the window
 const TOUCH_WAIT_MS = 250; // a finger still moving the handles does not show the bar yet
 const DRAG_PX = 4; // less than this is a click, not a drag
 const TOUCH_EDGE_PX = 64; // above Obsidian's own bar at the bottom of a phone or tablet
+const scanNoticed = new Set<string>(); // PDFs whose notice was shown in this session
 
 // The bar that shows above a selection in a PDF with the colours and the actions. On a touch screen
 // it sits at the lower edge of the view instead, because the system menu comes up above the text.
@@ -89,7 +90,7 @@ export class SelectionBar {
 
   // A mouse is still down: the selection is still changing, so the bar waits for the release.
   private pointerDown(event: PointerEvent): void {
-    if (event.pointerType !== "mouse" || this.el.contains(event.target as Node)) return;
+    if (event.pointerType !== "mouse" || this.isOwnTarget(event)) return;
     this.pressing = true;
     this.pressedAt = { x: event.clientX, y: event.clientY, page: this.pageAt(event.clientX, event.clientY) };
     this.hide();
@@ -100,11 +101,22 @@ export class SelectionBar {
     this.pressing = false;
     const start = this.pressedAt;
     this.pressedAt = undefined;
-    if (start?.page && !start.page.hasText && event.type === "pointerup") {
+    const file = this.viewer.file?.path ?? "";
+    if (start?.page && !start.page.hasText && event.type === "pointerup" && !scanNoticed.has(file)) {
       const moved = Math.hypot(event.clientX - start.x, event.clientY - start.y);
-      if (moved >= DRAG_PX && !this.viewer.selection()) this.handlers.dragOnScan(start.page);
+      if (moved >= DRAG_PX && !this.viewer.selection()) {
+        scanNoticed.add(file);
+        this.handlers.dragOnScan(start.page);
+      }
     }
     this.schedule();
+  }
+
+  // The bar's own buttons, and the cover of the area tool, are not the reader's text.
+  private isOwnTarget(event: PointerEvent): boolean {
+    const el = event.target as Element | null;
+    if (typeof el?.closest !== "function") return false;
+    return this.el.contains(el) || el.closest(".prn-area-cover") !== null;
   }
 
   private schedule(): void {
