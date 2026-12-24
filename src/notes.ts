@@ -306,7 +306,8 @@ export class PdfNotes {
     return next;
   }
 
-  private currentPath(note: string): string {
+  // The path a note has now: it follows the renames that were seen since it was read.
+  currentPath(note: string): string {
     let path = note;
     for (let next = this.moves.get(path); next !== undefined; next = this.moves.get(path)) path = next;
     return path;
