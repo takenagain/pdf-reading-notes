@@ -62,6 +62,7 @@ To remove an annotation by hand, delete its callout (all its lines, the quote an
 - Text selections that cross a line break are joined into a single quote with the words repaired at the break; hyphenated words are rejoined when the quote is built.
 - Two notes that both name the same PDF both show in the panel.
 - Text that runs in another direction than the selection (a stamp in the margin) is left out of a quote, and is not painted.
+- A word set in small capitals can come out with a blank inside it: "SkillWeaver" set in small capitals is quoted as "SKILLWEAVER" at the default zoom, and some zoom levels show "S KILL W EAVER". The plugin cannot tell that blank from a real word space safely, so the blank is kept.
 - The changes of this version were checked on the Mac with a mouse. The touch behaviour (the keyboard for an area and for a note on a page, the card's sheet) was not checked on a phone or tablet.
 
 ## Development
