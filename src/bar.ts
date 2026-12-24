@@ -1,6 +1,6 @@
-import { Platform } from "obsidian";
 import { COLOURS, type Colour } from "./annotation";
 import type { Box } from "./boxes";
+import { isTouchScreen } from "./touch";
 import type { PdfPage, PdfViewer, SelectedPart } from "./viewer";
 
 export type Pick = Colour | "comment" | "copy";
@@ -15,6 +15,7 @@ const GAP = 8; // between the bar and the text, and from the edge of the window
 const TOUCH_WAIT_MS = 250; // a finger still moving the handles does not show the bar yet
 const DRAG_PX = 4; // less than this is a click, not a drag
 const TOUCH_EDGE_PX = 64; // above Obsidian's own bar at the bottom of a phone or tablet
+const HOLD_MS = 1000; // a press on the bar that has no click after this long lets go of its selection
 const scanNoticed = new Set<string>(); // PDFs whose notice was shown in this session
 
 // The bar that shows above a selection in a PDF with the colours and the actions. On a touch screen
@@ -26,6 +27,9 @@ export class SelectionBar {
   private pressing = false;
   private pressedAt: { x: number; y: number; page: PdfPage | undefined } | undefined;
   private timer: ReturnType<typeof setTimeout> | undefined;
+  // The parts of the selection at a press on the bar, kept until its click: iOS may clear the selection before the click.
+  private held: SelectedPart[] | undefined;
+  private holdTimer: ReturnType<typeof setTimeout> | undefined;
 
   private readonly onChange = (): void => this.schedule();
   private readonly onDown = (event: PointerEvent): void => this.pointerDown(event);
@@ -37,10 +41,13 @@ export class SelectionBar {
     private readonly handlers: BarHandlers,
   ) {
     this.doc = viewer.el.doc;
-    this.touch = Platform.isMobile || (this.doc.defaultView?.matchMedia("(pointer: coarse)").matches ?? false);
+    this.touch = isTouchScreen(this.doc);
     this.el = this.doc.body.createDiv({ cls: this.touch ? "prn-bar prn-bar-touch" : "prn-bar" });
     this.buildButtons();
-    this.el.addEventListener("pointerdown", (event) => event.preventDefault());
+    this.el.addEventListener("pointerdown", (event) => {
+      event.preventDefault();
+      this.hold();
+    });
     this.el.addEventListener("mousedown", (event) => event.preventDefault());
 
     this.doc.addEventListener("selectionchange", this.onChange);
@@ -53,6 +60,7 @@ export class SelectionBar {
 
   destroy(): void {
     clearTimeout(this.timer);
+    clearTimeout(this.holdTimer);
     this.doc.removeEventListener("selectionchange", this.onChange);
     this.doc.removeEventListener("pointerdown", this.onDown, true);
     this.doc.removeEventListener("pointerup", this.onUp, true);
@@ -76,9 +84,9 @@ export class SelectionBar {
     el.addEventListener("click", onClick);
   }
 
-  // The selection is read again at the click: the bar has not taken it away, so it still is there.
   private act(pick: Pick): void {
-    const parts = this.viewer.selected();
+    const parts = this.held ?? this.viewer.selected();
+    this.release();
     if (parts.length === 0) {
       this.hide();
       return;
@@ -86,6 +94,18 @@ export class SelectionBar {
     this.handlers.pick(pick, parts);
     if (pick !== "copy") this.doc.getSelection()?.removeAllRanges();
     this.hide();
+  }
+
+  private hold(): void {
+    this.held = this.viewer.selected();
+    clearTimeout(this.holdTimer);
+    this.holdTimer = setTimeout(() => this.release(), HOLD_MS);
+  }
+
+  private release(): void {
+    clearTimeout(this.holdTimer);
+    this.held = undefined;
+    this.schedule();
   }
 
   // A mouse is still down: the selection is still changing, so the bar waits for the release.
@@ -121,13 +141,15 @@ export class SelectionBar {
 
   private schedule(): void {
     clearTimeout(this.timer);
-    if (this.pressing && !this.touch) return;
+    if (this.held || (this.pressing && !this.touch)) return;
+    // A finger moves the handles of the selection: the bar waits until they rest, so it does not cover them.
+    if (this.touch) this.hide();
     this.timer = setTimeout(() => this.update(), this.touch ? TOUCH_WAIT_MS : 0);
   }
 
   private update(): void {
     const range = this.viewer.selection();
-    if (!range || (this.pressing && !this.touch) || this.viewer.selected().length === 0) {
+    if (this.held || !range || (this.pressing && !this.touch) || this.viewer.selected().length === 0) {
       this.hide();
       return;
     }

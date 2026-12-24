@@ -1,6 +1,6 @@
-import { Platform } from "obsidian";
 import { COLOURS, type Colour, type Written } from "./annotation";
 import type { Box } from "./boxes";
+import { isTouchScreen } from "./touch";
 
 // What the card does with the annotation it shows. comment gives back the annotation as the note holds it
 // after the change, so the card can go on with the same block (a block may get its id on the first change).
@@ -43,7 +43,8 @@ export class Card {
     this.doc = open.scroll.ownerDocument;
     this.saved = open.target.comment;
     const doc = this.doc;
-    const el = doc.body.createDiv({ cls: Platform.isMobile ? "prn-card prn-card-sheet" : "prn-card" });
+    const sheet = isTouchScreen(doc);
+    const el = doc.body.createDiv({ cls: sheet ? "prn-card prn-card-sheet" : "prn-card" });
     this.el = el;
     this.buildText(el, open.target.comment);
     this.buildColours(el, open.target.colour);
@@ -52,7 +53,7 @@ export class Card {
     doc.addEventListener("keydown", this.onKey, true);
     open.scroll.addEventListener("scroll", this.onScroll, { capture: true, passive: true });
     doc.defaultView?.visualViewport?.addEventListener("resize", this.onViewport);
-    if (Platform.isMobile) this.lift();
+    if (sheet) this.lift();
     else this.placeBeside(open.anchor);
     if (open.focus) this.input?.focus();
   }
