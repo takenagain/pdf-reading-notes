@@ -87,6 +87,7 @@ export class PanelView extends ItemView {
   }
 
   private render(): void {
+    this.waiting = false; // this build shows the latest state, so the changes that waited are in it
     const root = this.contentEl;
     root.empty();
     root.addClass("prn-panel");
@@ -154,11 +155,9 @@ export class PanelView extends ItemView {
     input.addEventListener("blur", () => {
       this.editing = false;
       if (!cancelled && input.value !== written.comment) this.host.comment(pdf, written, input.value);
-      if (this.waiting) {
-        this.waiting = false;
-        // The click that blurred the field is still on its way: the list is rebuilt after it.
-        setTimeout(() => this.refresh(), 200);
-      }
+      // A cancelled or unchanged edit saves nothing, so nothing else would replace the field with the comment again.
+      // refresh waits while the pointer is down: the click that blurred the field is still on its way.
+      this.refresh();
     });
   }
 
