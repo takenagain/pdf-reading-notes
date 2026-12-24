@@ -1,0 +1,10 @@
+{
+  "id": "pdf-reading-notes",
+  "name": "PDF Reading Notes",
+  "version": "0.1.0",
+  "minAppVersion": "1.13.0",
+  "description": "Highlight and comment PDFs in the built-in viewer. Every highlight and comment is written to a Markdown note by itself.",
+  "author": "takenagain",
+  "authorUrl": "https://github.com/takenagain",
+  "isDesktopOnly": false
+}

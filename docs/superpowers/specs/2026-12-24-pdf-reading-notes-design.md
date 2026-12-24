@@ -1,0 +1,240 @@
+# PDF Reading Notes: design
+
+24 December 2026
+
+## What it is for
+
+Open a PDF, select a sentence, click a colour. That is all a reader has to do. The highlight is painted on the page,
+and a Markdown note that belongs to the PDF gets the quote with a link back to the exact place. A comment can be typed
+right at the highlight. Nobody creates, names, links or reopens anything.
+
+It works on top of Obsidian's own PDF view, on the Mac, the iPad and the phone. The PDF file is never changed.
+
+## Goals
+
+- First highlight in a PDF: select, click a colour. No dialog, no welcome page, no settings.
+- The note is plain Markdown that reads well without the plugin, in search and for other programs. No JSON, no hidden
+  data, no markers. What is painted on the page comes from the note alone, so whatever changes the note (a hand edit, a
+  sync) changes the page.
+- The user may write anything anywhere in the note. The plugin changes only the block it is asked to change.
+- Nothing is lost silently: undo for every change, and a message where something cannot be done.
+
+## Not goals
+
+Freehand drawing, text recognition for scans, writing into the PDF file, EPUB, a PDF viewer of its own, importing
+annotations that are inside a PDF, settings.
+
+## Ways considered
+
+| Way | Why not |
+|---|---|
+| PDF++ (0.40.31, last release August 2025) with a helper plugin | Its settings page is broken since Obsidian 1.13, it does not paint on the iPad path in our trial, 170 open issues; a fork means keeping the largest PDF plugin alive alone |
+| Marglow, pdf-margin-notes, pdf-simple, lumen, pdfmark, finally-a-reader, obsidian-annotator | All tried. Each has a silent fault that this vault would meet: machine data in the note (more than half of its bytes), highlights that vanish when the note is renamed or edited by hand, highlights written into another note, phone bar over the page |
+| Own plugin on the built-in viewer | **Chosen.** Smallest code, notes stay readable, trial passed on the desktop and on the iPad code path |
+
+## The note
+
+For `library/papers/DualPath.pdf` the plugin makes `library/papers/DualPath notes.md`. A PDF in a folder called
+`attachments` gets its note one folder up. The note is made at the first annotation, not when a PDF is opened.
+
+```markdown
+---
+annotates: "[[DualPath.pdf]]"
+---
+
+> [!pdf|yellow] [[DualPath.pdf#page=1&selection=67,0,67,52|Page 1]]
+> > We present DualPath, an inference system that breaks
+>
+> Is this the same idea as in the other paper?
+
+^k3f9ab
+
+> [!pdf|green] [[DualPath.pdf#page=4&rect=119,463.1,416.5,673.6|Page 4]]
+> The figure with the two paths.
+
+^p81xz0
+```
+
+- One annotation is one callout of the type `pdf` whose title is a link to a page of this PDF. The word after `|` is
+  the colour: `yellow`, `green`, `blue`, `red`, `purple`; anything else counts as yellow.
+- The quoted text is a quotation inside the callout, directly under the title. Everything below is the comment, which
+  may have several paragraphs and any Markdown.
+- `selection=` is Obsidian's own format (index of the first text item, offset, index of the last item, offset), so the
+  link jumps to the place and marks it, with or without the plugin. `rect=` holds PDF units (left, bottom, right, top).
+  Neither of the two: a note on the page.
+- `^id` after the callout is Obsidian's block id: other notes can link to and embed a single annotation. The plugin uses
+  it to know which annotation it changes. If the user deletes it, the annotation is still shown, and gets a new id at
+  its next change.
+- Links are written with `app.fileManager.generateMarkdownLink`, so they follow the user's link settings, and Obsidian
+  rewrites them when the PDF is renamed. The reader accepts wiki links and Markdown links.
+- Quoted text is escaped only where Markdown would change it (a `#` or `-` at the start of the line, `[[`, `*`, `_` at
+  the edge of a word, `$`, `%%`, `<`, backticks, `==`, `~~`, ` ^` at the end). The panel shows it unescaped.
+
+### Which note belongs to a PDF
+
+All notes whose property `annotates` links to the PDF, one or several values. A user can turn any note into the note of
+a PDF by adding the property, and a note can belong to several PDFs: only callouts that link to this PDF count for it.
+If several notes belong to one PDF (a sync conflict makes such copies), the annotations of all are shown, the same id
+only once, and new ones go to the note at the default place, else to the one with the shortest path.
+
+If there is no such note but a note at the default place holds callouts that link to this PDF, that note is it: then
+its properties were damaged by hand. A note at the default place without any sign of belonging to the PDF is the user's
+own: the plugin leaves it alone and takes the next free name (`DualPath notes 2.md`).
+
+When the PDF is renamed or moved in Obsidian and its note is at the default place, the note is renamed or moved along.
+
+### Where a new annotation goes
+
+Annotations stand in reading order: by page, and on a page by text index when both have one, else by the height on the
+page. A new one is put after its predecessor and after the text the user wrote below that one, but before the next
+heading. Without a predecessor it goes before its successor. Without both it goes to the end. The plugin never reorders
+what is there.
+
+## On the page
+
+- **Highlights**: a layer above each rendered page, rectangles from the text layer in percent of the page, so zoom does
+  not move them. `mix-blend-mode: multiply`; `screen` only where Obsidian darkens the page (`.pdf-container.mod-themed`).
+  One rectangle per text line (rectangles of one line are joined). Areas have an outline. A note on the page is a small
+  mark at the page's left edge. An annotation with a comment has a small dot at its end.
+- **Selection bar**: five colours, "Comment", "Copy link". With a mouse it stands above the selection (below it when
+  there is no room). On touch devices it is a bar at the lower edge of the PDF view, above Obsidian's own bar and the
+  safe area, because iOS puts its own menu above a selection. A click on a colour highlights; "Comment" highlights in
+  the colour used last and opens the card with the cursor in the comment. The bar never takes the selection away before
+  it has used it.
+- **Card**: a click or tap on a highlight opens a small card beside it: the comment (a text field, saved half a second
+  after the last key and when the card closes), the five colours, "Copy link", "Open in note", "Delete". On a phone it
+  is a sheet at the lower edge, above the keyboard (`visualViewport`). Escape, a click outside or scrolling away closes
+  it. Overlapping highlights: the one with the smallest area under the pointer.
+- **Buttons in the header of the PDF tab** (`view.addAction`, they exist only on PDF tabs): "Notes of this PDF" (opens
+  the panel), "Mark an area" (drag a rectangle, for figures and scans; Escape or a second click ends it), "Note on this
+  page".
+- A selection that starts or ends inside a word is widened to the whole word. Blanks at its ends are cut off.
+- A selection over several pages makes one annotation per page; the comment goes to the first.
+- The quote joins the lines of the text. A hyphen at the end of a line is removed when the next line goes on with a
+  small letter, except when the page has the same word with a hyphen inside a line.
+- The same selection highlighted twice changes the colour of the first one instead of making a second.
+- A PDF without text (a scan): the first drag that selects nothing on a page without a text layer shows a notice that
+  names "Mark an area", once per PDF and session.
+
+## The panel "PDF notes"
+
+In the right sidebar, for the PDF in the active or last active tab. Rows by page: colour, quote (at most four lines),
+comment. A click on the quote goes to the place and flashes it; a click on the comment edits it in place; the menu of a
+row has the colours, "Copy link", "Open in note", "Delete". The header has the name of the PDF, "Open note" and the
+number of annotations. A click on a highlight in the PDF marks and shows its row when the panel is open; it does not
+open the panel.
+
+## Undo
+
+Cmd+Z and Cmd+Shift+Z while the PDF tab is active and no text field has the focus, two commands, and an "Undo" button
+in the notice after a deletion. Every change stores the note's text before and after. If the note still is as the change
+left it, undo writes the old text back byte for byte. If not, it takes back only its own annotation (removes the
+created one, puts back the deleted one, the old colour or comment). At most 100 steps per PDF, in memory.
+
+## Commands
+
+"Highlight the selected text" (last colour), "Comment on the selected text", "Mark an area", "Note on this page", "Open
+the notes of this PDF", "Open the panel of PDF notes", "Undo", "Redo". No default hotkeys, no ribbon icon. The menu of
+a PDF file has "Open its notes" when there is a note.
+
+## When Obsidian changes
+
+Obsidian has no public interface for its PDF view. Everything private is in one file, `src/viewer.ts`, which looks
+before it uses and returns nothing when a part is missing. Then the page stays plain, the panel still works, and one
+notice per session says that highlights cannot be shown with this version of Obsidian and that the notes are safe.
+Nothing is written that was not understood.
+
+## Files
+
+| File | Job | Uses Obsidian |
+|---|---|---|
+| `src/annotation.ts` | Types `Annotation`, `Place`, `Colour`, the order on a page, link text to place and back | no |
+| `src/note-text.ts` | Reads annotations from the text of a note; adds, changes, removes one | no |
+| `src/quote.ts` | Lines to quote, hyphens, escaping, widening to whole words | no |
+| `src/history.ts` | Undo and redo | no |
+| `src/notes.ts` | Which note belongs to a PDF, reading and writing (`vault.process` only), following renames, signal "changed" | yes |
+| `src/viewer.ts` | The only file that touches the private parts of the PDF view: pages, text layer, selection, events | private |
+| `src/paint.ts` | The layer with highlights, what is under the pointer | DOM |
+| `src/bar.ts`, `src/card.ts`, `src/area.ts` | Selection bar, card, area tool | DOM |
+| `src/panel.ts` | The panel | yes |
+| `src/main.ts` | Wiring, commands, buttons | yes |
+
+The shared types, fixed so that the parts can be built at the same time:
+
+```ts
+export type Colour = "yellow" | "green" | "blue" | "red" | "purple";
+export interface Place {
+  page: number; // from 1
+  selection?: [firstItem: number, firstOffset: number, lastItem: number, lastOffset: number];
+  rect?: [left: number, bottom: number, right: number, top: number];
+}
+export interface Annotation {
+  id: string; // "" when the note has no block id for it
+  colour: Colour;
+  place: Place;
+  quote: string; // unescaped
+  comment: string;
+}
+// An annotation as it stands in a note.
+export interface Written extends Annotation {
+  note: string; // path of the note
+  from: number; // offsets of the whole block in the text, with the id line
+  to: number;
+  line: number; // of the title, from 0
+}
+
+// src/notes.ts
+export class PdfNotes {
+  readonly changed: Signal<string>; // path of the PDF
+  of(pdf: string): Written[]; // what is known now, in reading order; empty before load
+  load(pdf: string): Promise<Written[]>;
+  noteOf(pdf: string): string | undefined;
+  // height: distance from the page's top, for places on the page now shown, to put areas between text
+  add(pdf: string, items: Omit<Annotation, "id">[], height?: (a: Annotation) => number | undefined): Promise<Written[]>;
+  recolour(pdf: string, target: Written, colour: Colour): Promise<void>;
+  comment(pdf: string, target: Written, text: string): Promise<void>;
+  remove(pdf: string, target: Written): Promise<void>;
+  undo(pdf: string): Promise<boolean>;
+  redo(pdf: string): Promise<boolean>;
+}
+
+// src/viewer.ts
+export interface PdfPage {
+  number: number;
+  el: HTMLElement; // the page element, position: relative
+  hasText: boolean; // text layer rendered and not empty
+  items(): HTMLElement[]; // text items by index
+  toView(rect: [number, number, number, number]): DOMRect; // PDF units to CSS pixels in the page element
+  toPdf(rect: DOMRect): [number, number, number, number];
+}
+export interface PdfViewer {
+  readonly file: TFile;
+  readonly el: HTMLElement;
+  page(number: number): PdfPage | undefined; // only rendered pages
+  pages(): PdfPage[]; // the rendered ones
+  readonly currentPage: number;
+  onPage(listener: (page: PdfPage) => void): () => void; // a page or its text layer was rendered again
+}
+export function viewerOf(view: View): Promise<PdfViewer | undefined>; // undefined: not a PDF view, or its parts changed
+```
+
+## Looks
+
+Obsidian's own classes and variables only (`--background-primary`, `--shadow-s`, `--radius-m`, `clickable-icon`,
+`suggestion`-like rows), light and dark, touch targets of at least 44 px on touch devices. The callout type `pdf` gets
+the icon `highlighter` and, from `data-callout-metadata`, the five colours. Without the plugin it looks like a plain
+callout.
+
+## Checks
+
+- Unit tests (vitest, no Obsidian) for `annotation`, `note-text`, `quote`, `history`, and `notes` with a small vault in
+  memory: round trips on random notes; text the plugin did not write is the same byte for byte after any change; damaged
+  blocks; missing ids; several notes; properties damaged; CRLF; wiki and Markdown links; names with brackets.
+- In a test copy of Obsidian with real mouse and key events: the wish (select, click, done), comment, colour, delete,
+  undo; reopen, restart, zoom, rotate; second PDF; rename and move of PDF and note; own text in the note survives; the
+  file replaced from outside while the PDF is open; two panes with the same PDF; two-column paper, page break, 24 MB
+  book, 399 pages, scan, brackets and `&` in the name; light and dark; find bar; PDF bytes unchanged.
+- On the iPad code path (tablet and phone): selection by finger, bar, colour, card with keyboard, panel as drawer,
+  reopen.
+- Time: click to painted highlight under 100 ms; page with 100 highlights painted under 50 ms; opening a PDF with 500
+  annotations not slower than 100 ms compared with none.
