@@ -64,11 +64,15 @@ annotates: "[[DualPath.pdf]]"
   Neither of the two: a note on the page.
 - `^id` after the callout is Obsidian's block id: other notes can link to and embed a single annotation. The plugin uses
   it to know which annotation it changes. If the user deletes it, the annotation is still shown, and gets a new id at
-  its next change.
+  its next change. An id written inside the callout is read only as the last line, right after the quote with no
+  comment between them; a comment whose last line is `^word` stays a comment.
 - Links are written with `app.fileManager.generateMarkdownLink`, so they follow the user's link settings, and Obsidian
-  rewrites them when the PDF is renamed. The reader accepts wiki links and Markdown links.
-- Quoted text is escaped only where Markdown would change it (a `#` or `-` at the start of the line, `[[`, `*`, `_` at
-  the edge of a word, `$`, `%%`, `<`, backticks, `==`, `~~`, ` ^` at the end). The panel shows it unescaped.
+  rewrites them when the PDF is renamed. The reader accepts wiki links and Markdown links, also with balanced
+  parentheses in the file name and with `<...>` around the destination.
+- Quoted text is escaped only where Markdown would change it: a `#`, `-`, `+` or `>` at the start, a numbered list
+  marker, `[[`, `[^`, `![`, `[!` and `[label]:` (a link definition) at the start, a link `[text](`, `*`, `_` at the edge of a word, `$`, `%%`, `<`,
+  backticks, `==`, `~~`, `&` that would start an entity, and a `^` that would end the quote as a block id. The panel
+  shows it unescaped. The escaping was checked against the CommonMark reference parser on 20,000 random quotes.
 
 ### Which note belongs to a PDF
 
@@ -78,41 +82,76 @@ If several notes belong to one PDF (a sync conflict makes such copies), the anno
 only once, and new ones go to the note at the default place, else to the one with the shortest path.
 
 If there is no such note but a note at the default place holds callouts that link to this PDF, that note is it: then
-its properties were damaged by hand. A note at the default place without any sign of belonging to the PDF is the user's
+its properties were damaged by hand. A note elsewhere with such callouts does not belong to the PDF. A note at the default place without any sign of belonging to the PDF is the user's
 own: the plugin leaves it alone and takes the next free name (`DualPath notes 2.md`).
 
-When the PDF is renamed or moved in Obsidian and its note is at the default place, the note is renamed or moved along.
+When the PDF is renamed or moved in Obsidian and its note is at the default place, the note is renamed or moved along,
+again on a second rename or move. Obsidian's metadata cache comes after the file: right after a rename it has no entry
+for the note, or a name that no longer resolves. Then the PDFs the note had stay, as long as they exist. Once the cache has an entry for the note, a note without the
+property names no PDF. A call that still names the PDF by its old path works on the PDF as it is now.
+
+Every change waits until the notes of its PDF were read. At start all notes of all PDFs are read in one pass over the
+notes, each note once, with a turn for the window every 20 milliseconds.
 
 ### Where a new annotation goes
 
-Annotations stand in reading order: by page, and on a page by text index when both have one, else by the height on the
-page. A new one is put after its predecessor and after the text the user wrote below that one, but before the next
+Annotations stand in reading order. By page. On a page the text comes by text index and offset. An area goes before the
+first text (by index) that starts lower on the page than the area, else after the last text. A note on the page goes
+last. Without heights an area goes after the text. Ties are broken by quote and comment, so any set has one order.
+
+A new annotation is put after its predecessor and after the text the user wrote below that one, but before the next
 heading. Without a predecessor it goes before its successor. Without both it goes to the end. The plugin never reorders
 what is there.
 
 ## On the page
 
 - **Highlights**: a layer above each rendered page, rectangles from the text layer in percent of the page, so zoom does
-  not move them. `mix-blend-mode: multiply`; `screen` only where Obsidian darkens the page (`.pdf-container.mod-themed`).
-  One rectangle per text line (rectangles of one line are joined). Areas have an outline. A note on the page is a small
-  mark at the page's left edge. An annotation with a comment has a small dot at its end.
+  not move them. One group per annotation on a page, with `mix-blend-mode: multiply` and the strength as its opacity
+  (50 %); the boxes inside are solid, so boxes that overlap inside one annotation do not paint darker. Only text lines
+  are joined into one rectangle, and not across a gap of more than about one and a half line heights, so the two columns
+  of a page stay apart. On a page that Obsidian darkens (`.pdf-container.mod-themed`) the group is a normal blend at 35 %:
+  screen lights the bright colours so far that the light text on them is lost (`tests/tints.test.ts` checks at least 4.5
+  to 1 for all five). The layer has no z-index: a z-index would make it a stacking context, the blend would reach nothing,
+  and black text would turn coloured. The five tints are at 50 % strength on white and any two differ by at least 20
+  CIEDE2000 there. Areas have an outline. An annotation with a comment has a thin line under each of its lines, in its
+  colour. A comment has a speech bubble (Obsidian's `message-square` icon, 14 px, 20 px on touch) in the margin of the
+  page, 4 px inside the nearer edge (left when the highlight's middle is in the left half of the page), at the height of the
+  end of the highlight (the area's bottom edge for an area). Two bubbles at one height stand side by side. A note on the
+  page has the same bubble at the top of the left margin. Its tooltip is the start of the comment; a click or tap within a
+  24 px square (44 px on touch) opens the card. Pieces of text that run in another direction than the piece where the
+  selection starts (a stamp in the margin) are not in the quote and not painted; the link keeps Obsidian's numbers.
 - **Selection bar**: five colours, "Comment", "Copy link". With a mouse it stands above the selection (below it when
   there is no room). On touch devices it is a bar at the lower edge of the PDF view, above Obsidian's own bar and the
   safe area, because iOS puts its own menu above a selection. A click on a colour highlights; "Comment" highlights in
   the colour used last and opens the card with the cursor in the comment. The bar never takes the selection away before
   it has used it.
-- **Card**: a click or tap on a highlight opens a small card beside it: the comment (a text field, saved half a second
-  after the last key and when the card closes), the five colours, "Copy link", "Open in note", "Delete". On a phone it
-  is a sheet at the lower edge, above the keyboard (`visualViewport`). Escape, a click outside or scrolling away closes
-  it. Overlapping highlights: the one with the smallest area under the pointer.
+- **Card**: a click or tap on a highlight or a bubble opens a small card beside it: the comment (a text field, saved half a
+  second after the last key and when the card closes), the five colours, "Copy link", "Open in note", "Delete". With a
+  mouse the cursor goes to the end of the comment; on touch the keyboard stays shut until the comment is tapped. The card
+  is at most 260 px wide and never wider than its pane minus 8 px on each side, and it stays inside the scrolling part of
+  the PDF pane, below the toolbar and the tab header. On a phone it is a sheet at the lower
+  edge, above the keyboard (`visualViewport`). Escape, a click outside or scrolling away closes it. Overlapping
+  highlights: the one with the smallest area under the pointer. Every change the card makes is a job of its own queue:
+  a job that fails shows a notice, and the jobs after it still run. A comment that cannot be saved because its
+  annotation is gone is given back in the notice, with the text the reader typed.
 - **Buttons in the header of the PDF tab** (`view.addAction`, they exist only on PDF tabs): "Notes of this PDF" (opens
-  the panel), "Mark an area" (drag a rectangle, for figures and scans; Escape or a second click ends it), "Note on this
-  page".
+  the panel), "Mark an area" (drag a rectangle, for figures and scans; Escape or a click that is not a drag ends it),
+  "Note on this page". The same three are in the "More options" menu of a PDF tab, always: in a narrow pane Obsidian
+  hides the buttons. "Mark an area" ends with its one rectangle: the tool does not stay on for a second area, and the
+  card of the rectangle opens at once with the cursor in the comment (on a phone the keyboard stays shut for an area).
+  "Note on this page" opens its card at once, with the cursor in the comment, and on a phone the keyboard opens too.
 - A selection that starts or ends inside a word is widened to the whole word. Blanks at its ends are cut off.
 - A selection over several pages makes one annotation per page; the comment goes to the first.
+- Vertical text in the margin (the arXiv stamp of a preprint) is not in a quote that runs over it, and is not painted.
 - The quote joins the lines of the text. A hyphen at the end of a line is removed when the next line goes on with a
-  small letter, except when the page has the same word with a hyphen inside a line.
+  small letter, except: the page has the word with the hyphen inside a line (kept); the page has the joined word
+  (removed); the word before the hyphen already has a hyphen (kept); the word before is multi, self, non or semi, the
+  rest has four letters or more and the joined word is not an ordinary one such as multiple or seminar (kept).
+  Otherwise removed. A next line that starts with a capital or a digit keeps the hyphen. Spaces that the join leaves before `, . ; : ) ]`
+or after `( [` are removed.
 - The same selection highlighted twice changes the colour of the first one instead of making a second.
+- A failed write (the vault refuses it, the note is read-only) shows "The change could not be saved", and the reader can
+  try again; nothing is changed silently.
 - A PDF without text (a scan): the first drag that selects nothing on a page without a text layer shows a notice that
   names "Mark an area", once per PDF and session.
 
@@ -128,14 +167,20 @@ open the panel.
 
 Cmd+Z and Cmd+Shift+Z while the PDF tab is active and no text field has the focus, two commands, and an "Undo" button
 in the notice after a deletion. Every change stores the note's text before and after. If the note still is as the change
-left it, undo writes the old text back byte for byte. If not, it takes back only its own annotation (removes the
-created one, puts back the deleted one, the old colour or comment). At most 100 steps per PDF, in memory.
+left it, undo writes the old text back byte for byte, except that the links name the PDF as it is now. If not, it takes back only its own annotation (removes the
+created one, puts back the deleted one, the old colour or comment). A step that changes nothing (its annotation is
+already gone or already so) is dropped, and the step before it is taken, so one key press does something visible while
+a step can. Undo and redo of one PDF run in the order they were asked: each waits for the changes asked before it, such
+as an add still being written. Undo and redo report whether the note changed. The "Undo" button of a deletion takes that deletion back
+and moves it to the redo steps, so Cmd+Z does not take it back a second time; when Cmd+Z already took it back, the button
+does nothing. At most 100 steps per PDF, in memory.
 
 ## Commands
 
 "Highlight the selected text" (last colour), "Comment on the selected text", "Mark an area", "Note on this page", "Open
-the notes of this PDF", "Open the panel of PDF notes", "Undo", "Redo". No default hotkeys, no ribbon icon. The menu of
-a PDF file has "Open its notes" when there is a note.
+the notes of this PDF", "Open the panel of PDF notes", "Undo", "Redo". Undo and Redo have the hotkeys Mod+Z and
+Mod+Shift+Z; the other commands have no hotkey. No ribbon icon. The menu of a PDF file has "Open its notes" when there
+is a note; the menu "More options" of a PDF tab has the three page actions too.
 
 ## When Obsidian changes
 
@@ -151,13 +196,22 @@ Nothing is written that was not understood.
 | `src/annotation.ts` | Types `Annotation`, `Place`, `Colour`, the order on a page, link text to place and back | no |
 | `src/note-text.ts` | Reads annotations from the text of a note; adds, changes, removes one | no |
 | `src/quote.ts` | Lines to quote, hyphens, escaping, widening to whole words | no |
+| `src/text-lines.ts` | Lines of the text pieces of a selection, for the quote | no |
 | `src/history.ts` | Undo and redo | no |
 | `src/notes.ts` | Which note belongs to a PDF, reading and writing (`vault.process` only), following renames, signal "changed" | yes |
+| `src/host.ts` | The notes' view of the vault: reads a file's text, writes it only through `vault.process` | yes |
+| `src/signal.ts` | A list of listeners for one kind of event (the notes' "changed", a tap on a highlight) | no |
+| `src/queue.ts` | Runs the jobs of the card one after another; a failed job is reported and the next still runs | no |
 | `src/viewer.ts` | The only file that touches the private parts of the PDF view: pages, text layer, selection, events | private |
-| `src/paint.ts` | The layer with highlights, what is under the pointer | DOM |
+| `src/boxes.ts` | Rectangles: lines of pieces joined (not across a column gap), percent of a page, points inside | no |
+| `src/paint.ts` | The layer with the highlights (one group per annotation), underlines, bubbles, what is under the pointer | DOM |
+| `src/bubble.ts` | Where the speech bubbles stand in the margin, side by side when two are at one height | no |
 | `src/bar.ts`, `src/card.ts`, `src/area.ts` | Selection bar, card, area tool | DOM |
+| `src/place.ts` | Where a card goes beside a highlight, and how wide it is in its pane | no |
+| `src/touch.ts` | Whether the window is a touch screen (phone, tablet, or a finger as the main pointer) | yes |
+| `src/widen.ts` | Widens a selection to whole words, using the text items of the page | no |
 | `src/panel.ts` | The panel | yes |
-| `src/main.ts` | Wiring, commands, buttons | yes |
+| `src/main.ts` | Wiring, commands, buttons, notices, which tab a note opens in | yes |
 
 The shared types, fixed so that the parts can be built at the same time:
 
@@ -191,11 +245,13 @@ export class PdfNotes {
   noteOf(pdf: string): string | undefined;
   // height: distance from the page's top, for places on the page now shown, to put areas between text
   add(pdf: string, items: Omit<Annotation, "id">[], height?: (a: Annotation) => number | undefined): Promise<Written[]>;
-  recolour(pdf: string, target: Written, colour: Colour): Promise<void>;
-  comment(pdf: string, target: Written, text: string): Promise<void>;
-  remove(pdf: string, target: Written): Promise<void>;
-  undo(pdf: string): Promise<boolean>;
+  recolour(pdf: string, target: Written, colour: Colour): Promise<boolean>; // false: the annotation or its note is gone
+  comment(pdf: string, target: Written, text: string): Promise<boolean>; // false: the annotation or its note is gone
+  // undefined: the annotation is gone; else a function that takes this deletion back, whatever was changed after it
+  remove(pdf: string, target: Written): Promise<(() => Promise<boolean>) | undefined>;
+  undo(pdf: string): Promise<boolean>; // true only when the text of the note changed
   redo(pdf: string): Promise<boolean>;
+  loadAll(pdfs: readonly string[]): Promise<void>; // the notes of many PDFs in one pass over the notes
 }
 
 // src/viewer.ts
@@ -227,7 +283,8 @@ callout.
 
 ## Checks
 
-- Unit tests (vitest, no Obsidian) for `annotation`, `note-text`, `quote`, `history`, and `notes` with a small vault in
+- Unit tests (vitest, no Obsidian) for `place` and `queue` (the card), the tints of the highlights (`tints`, CIEDE2000 and
+  the layer's stacking), `annotation`, `note-text`, `quote`, `history`, and `notes` with a small vault in
   memory: round trips on random notes; text the plugin did not write is the same byte for byte after any change; damaged
   blocks; missing ids; several notes; properties damaged; CRLF; wiki and Markdown links; names with brackets.
 - In a test copy of Obsidian with real mouse and key events: the wish (select, click, done), comment, colour, delete,
