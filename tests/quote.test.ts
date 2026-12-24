@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { escapeQuote, hyphenWords, quoteFromLines, unescapeQuote, widenToWords } from "../src/quote";
+import { escapeQuote, pageWords, quoteFromLines, unescapeQuote, widenToWords } from "../src/quote";
 import { rng, randomText } from "./random";
 
 describe("quoteFromLines", () => {
@@ -16,12 +16,44 @@ describe("quoteFromLines", () => {
   });
 
   it("keeps the hyphen when the page has the same word with a hyphen inside a line", () => {
-    const inline = hyphenWords(["we use pre-training data", "pre-", "training helps"]);
-    expect(quoteFromLines(["a pre-", "training step"], inline)).toBe("a pre-training step");
+    const words = pageWords(["we use pre-training data", "pre-", "training helps"]);
+    expect(quoteFromLines(["a pre-", "training step"], words)).toBe("a pre-training step");
   });
 
-  it("finds hyphenated words only inside a line", () => {
-    expect([...hyphenWords(["a multi-agent system", "genera-", "tion"])]).toEqual(["multi-agent"]);
+  it("drops the hyphen when the page has the joined word without a hyphen", () => {
+    const words = pageWords(["a retrievecompose step", "decompose-retrieve-", "compose the query"]);
+    expect(quoteFromLines(["decompose-retrieve-", "compose the query"], words)).toBe("decompose-retrievecompose the query");
+  });
+
+  it("keeps the hyphen when the left word already has a hyphen inside the same word", () => {
+    expect(quoteFromLines(["decompose-retrieve-", "compose the query"])).toBe("decompose-retrieve-compose the query");
+  });
+
+  it("keeps the hyphen of multi, self, non and semi words with a longer right part", () => {
+    expect(quoteFromLines(["multi-", "step reasoning"])).toBe("multi-step reasoning");
+    expect(quoteFromLines(["self-", "attention layer"])).toBe("self-attention layer");
+    expect(quoteFromLines(["non-", "linear map"])).toBe("non-linear map");
+    expect(quoteFromLines(["semi-", "supervised"])).toBe("semi-supervised");
+  });
+
+  it("drops the hyphen of multi, self, non and semi words when the right part is short or the word is ordinary", () => {
+    expect(quoteFromLines(["multi-", "ple tasks"])).toBe("multiple tasks");
+    expect(quoteFromLines(["multi-", "tude of models"])).toBe("multitude of models");
+    expect(quoteFromLines(["semi-", "conductor chips"])).toBe("semiconductor chips");
+    expect(quoteFromLines(["non-", "etheless"])).toBe("nonetheless");
+  });
+
+  it("drops the hyphen of an ordinary word that is not one of the special prefixes", () => {
+    expect(quoteFromLines(["genera-", "tion of text"])).toBe("generation of text");
+  });
+});
+
+describe("pageWords", () => {
+  it("has the words of the page, hyphenated words whole", () => {
+    const words = pageWords(["a multi-agent system", "genera-", "tion"]);
+    expect(words.has("multi-agent")).toBe(true);
+    expect(words.has("system")).toBe(true);
+    expect(words.has("generation")).toBe(false);
   });
 });
 
@@ -43,6 +75,31 @@ describe("escapeQuote and unescapeQuote", () => {
   it("escapes underscores only at the edge of a word", () => {
     expect(escapeQuote("snake_case")).toBe("snake_case");
     expect(escapeQuote("_emph_")).toBe("\\_emph\\_");
+  });
+
+  it("escapes an ampersand that would start an entity, and only that", () => {
+    expect(escapeQuote("R&D and AT&T")).toBe("R&D and AT&T");
+    expect(escapeQuote("AT&amp;T")).toBe("AT\\&amp;T");
+    expect(escapeQuote("x &#35; y &#x23; z")).toBe("x \\&#35; y \\&#x23; z");
+    expect(unescapeQuote(escapeQuote("&copy; &lt;"))).toBe("&copy; &lt;");
+  });
+
+  it("escapes a footnote marker, an image start and a link with a destination", () => {
+    expect(escapeQuote("see [^1] here")).toBe("see \\[^1] here");
+    expect(escapeQuote("![alt](img.png)")).toBe("!\\[alt](img.png)");
+    expect(escapeQuote("see [paper](x.pdf) now")).toBe("see \\[paper](x.pdf) now");
+    expect(escapeQuote("[!note] text")).toBe("\\[!note] text");
+    expect(escapeQuote("![x] only")).toBe("!\\[x] only");
+  });
+
+  it("leaves brackets that Markdown does not read as a link alone", () => {
+    expect(escapeQuote("array[0] and [1] and f(x)")).toBe("array[0] and [1] and f(x)");
+    expect(escapeQuote("[a] (b)")).toBe("[a] (b)");
+  });
+
+  it("escapes a caret that would end the line as a block id", () => {
+    expect(escapeQuote("see ^abc")).toBe("see \\^abc");
+    expect(escapeQuote("a ^ b")).toBe("a ^ b");
   });
 
   it("escapes a numbered list marker at the start", () => {

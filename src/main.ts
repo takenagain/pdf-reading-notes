@@ -8,7 +8,7 @@ import { VaultHost } from "./host";
 import { type NewAnnotation, PdfNotes } from "./notes";
 import { PANEL_VIEW, PanelView, type PanelHost } from "./panel";
 import { Painter, type Tap } from "./paint";
-import { hyphenWords, quoteFromLines } from "./quote";
+import { pageWords, quoteFromLines } from "./quote";
 import { textLines } from "./text-lines";
 import { type PdfPage, type PdfViewer, type SelectedPart, viewerOf } from "./viewer";
 import { widenPart } from "./widen";
@@ -461,7 +461,7 @@ function itemsOf(parts: SelectedPart[], colour: Colour): NewAnnotation[] {
     return {
       colour,
       place: { page: part.page.number, selection: widened.selection },
-      quote: quoteFromLines(widened.lines, hyphenWords(pageLines)),
+      quote: quoteFromLines(widened.lines, pageWords(pageLines)),
       comment: "",
     };
   });
