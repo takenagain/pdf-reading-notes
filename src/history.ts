@@ -42,6 +42,15 @@ export class History {
     else this.back.pop();
   }
 
+  // The caller took the step back itself: it is no longer one that undo takes back, and redo can take it again.
+  undone(change: Change): boolean {
+    const at = this.back.lastIndexOf(change);
+    if (at < 0) return false;
+    this.back.splice(at, 1);
+    this.forward.push(change);
+    return true;
+  }
+
   // A note that was renamed or moved keeps its steps.
   moveNote(from: string, to: string): void {
     for (const change of [...this.back, ...this.forward]) if (change.note === from) change.note = to;

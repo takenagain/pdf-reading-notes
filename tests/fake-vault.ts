@@ -50,9 +50,12 @@ export class FakeVault implements NotesHost {
     return this.files.has(path);
   }
 
-  // The text is taken when the read starts, as a slow read does; it arrives one tick later.
+  // The text is taken when the read starts, as a slow read does; it arrives some ticks later, after writes that
+  // began in the meantime.
   async read(path: string): Promise<string | undefined> {
     const text = this.files.get(path);
+    await tick();
+    await tick();
     await tick();
     return text;
   }

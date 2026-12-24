@@ -324,8 +324,9 @@ export default class PdfReadingNotes extends Plugin {
 
   private async removeOf(pdf: string, target: Written): Promise<void> {
     const found = this.fresh(pdf, target);
-    if (!(await this.notes.remove(pdf, found))) return;
-    notify("Annotation deleted.", "Undo", () => void this.notes.undo(pdf));
+    const takeBack = await this.notes.remove(pdf, found);
+    if (!takeBack) return;
+    notify("Annotation deleted.", "Undo", () => void takeBack());
   }
 
   private async copyLinkOf(pdf: string, target: Written): Promise<void> {
@@ -432,9 +433,7 @@ export default class PdfReadingNotes extends Plugin {
 
   // Every PDF's notes are read at start, so the menu and the panel know them before the PDF is opened.
   private async loadAll(): Promise<void> {
-    for (const file of this.app.vault.getFiles()) {
-      if (file.extension === "pdf") await this.notes.load(file.path);
-    }
+    await this.notes.loadAll(this.app.vault.getFiles().filter((file) => file.extension === "pdf").map((file) => file.path));
   }
 
   private noticeNoViewer(): void {

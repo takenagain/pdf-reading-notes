@@ -146,7 +146,7 @@ describe("changing annotations", () => {
     expect(await notes.recolour(PDF, a, "purple")).toBe(true);
     expect(await notes.comment(PDF, a, "  my comment\n\nsecond  ")).toBe(true);
     expect(notes.of(PDF)[0]).toMatchObject({ colour: "purple", comment: "  my comment\n\nsecond" });
-    expect(await notes.remove(PDF, notes.of(PDF)[0])).toBe(true);
+    expect(await notes.remove(PDF, notes.of(PDF)[0])).toEqual(expect.any(Function));
     expect(notes.of(PDF)).toEqual([]);
     expect(vault.files.get(NOTE)).toBe('---\nannotates: "[[DualPath.pdf]]"\n---\n');
   });
@@ -499,5 +499,65 @@ describe("refresh and load", () => {
     await Promise.all([save, reading]);
     expect(notes.of(PDF)[0].comment).toBe("newest");
     expect(vault.files.get(NOTE)).toContain("newest");
+  });
+});
+
+describe("deleting, and taking the deletion back", () => {
+  it("gives a function that takes the deletion back, whatever was changed after it", async () => {
+    const { notes } = setup();
+    const [a, b] = await notes.add(PDF, [item(1, 1, "yellow", "gone"), item(2, 1, "green", "stays")]);
+    const back = await notes.remove(PDF, a);
+    expect(notes.of(PDF).map((w) => w.quote)).toEqual(["stays"]);
+    expect(await notes.comment(PDF, b, "typed after the delete")).toBe(true);
+    expect(await back!()).toBe(true);
+    expect(notes.of(PDF).map((w) => [w.quote, w.comment])).toEqual([
+      ["gone", ""],
+      ["stays", "typed after the delete"],
+    ]);
+  });
+
+  it("is no longer a step that undo takes back a second time, once it ran", async () => {
+    const { notes } = setup();
+    const [a] = await notes.add(PDF, [item(1, 1, "yellow", "first")]);
+    await notes.add(PDF, [item(2, 1, "green", "second")]);
+    const back = await notes.remove(PDF, a);
+    expect(await back!()).toBe(true);
+    expect(await notes.undo(PDF)).toBe(true);
+    expect(notes.of(PDF).map((w) => w.quote)).toEqual(["first"]);
+  });
+
+  it("gives undefined for an annotation that is gone, and false for a take back that undo did already", async () => {
+    const { notes } = setup();
+    const [a] = await notes.add(PDF, [item(1, 1)]);
+    const back = await notes.remove(PDF, a);
+    expect(await notes.remove(PDF, a)).toBeUndefined();
+    expect(await notes.undo(PDF)).toBe(true);
+    expect(notes.of(PDF)).toHaveLength(1);
+    expect(await back!()).toBe(false);
+    expect(notes.of(PDF)).toHaveLength(1);
+  });
+});
+
+describe("loading the notes of many PDFs", () => {
+  it("reads each note once for all PDFs together, and gives every PDF its own annotations", async () => {
+    const { vault, notes } = setup();
+    const second = "library/books/Other.pdf";
+    const third = "library/books/Third.pdf";
+    vault.add(second);
+    vault.add(third);
+    vault.add("library/papers/Both notes.md", '---\nannotates:\n  - "[[DualPath.pdf]]"\n  - "[[Other.pdf]]"\n---\n' +
+      "> [!pdf|green] [[DualPath.pdf#page=1]]\n> > one\n\n^aaaaa1\n\n> [!pdf|red] [[Other.pdf#page=2]]\n> > two\n\n^bbbbb2\n");
+    vault.sync();
+    const reads: string[] = [];
+    const read = vault.read.bind(vault);
+    vault.read = async (path: string) => {
+      reads.push(path);
+      return read(path);
+    };
+    await notes.loadAll([PDF, second, third]);
+    expect(reads.filter((p) => p === "library/papers/Both notes.md")).toHaveLength(1);
+    expect(notes.of(PDF).map((w) => w.quote)).toEqual(["one"]);
+    expect(notes.of(second).map((w) => w.quote)).toEqual(["two"]);
+    expect(notes.of(third)).toEqual([]);
   });
 });
