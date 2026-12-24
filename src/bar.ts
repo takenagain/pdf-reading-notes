@@ -5,7 +5,7 @@ import type { PdfPage, PdfViewer, SelectedPart } from "./viewer";
 
 export type Pick = Colour | "comment" | "copy";
 
-export interface BarHandlers {
+interface BarHandlers {
   pick(pick: Pick, parts: SelectedPart[]): void;
   // A drag over a page without a text layer selected nothing: the page is a scan.
   dragOnScan(page: PdfPage): void;

@@ -3,8 +3,8 @@ import type { PdfPage, PdfViewer } from "./viewer";
 
 const DRAG_PX = 4; // less than this is a click, which ends the tool
 
-// Lets the reader drag rectangles over the pages, for figures and scans. A click that is not a drag,
-// or Escape, ends it. Returns the function that ends it early, for when the view goes away.
+// Lets the reader drag one rectangle over the pages, for figures and scans. The tool ends with that rectangle.
+// A click that is not a drag, or Escape, ends it too. Returns the function that ends it early, for when the view goes away.
 export function markAreas(viewer: PdfViewer, onArea: (page: PdfPage, rect: [number, number, number, number]) => void): () => void {
   const doc = viewer.el.doc;
   const cover = doc.body.createDiv({ cls: "prn-area-cover" });
@@ -49,6 +49,8 @@ export function markAreas(viewer: PdfViewer, onArea: (page: PdfPage, rect: [numb
       return;
     }
     const local = relativeTo(screenBox(done, inside), done.frame);
+    // One area per use of the tool: the reader clicks "Mark an area" again for the next one.
+    end();
     onArea(done.page, done.page.toPdf(local));
   };
 

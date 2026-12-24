@@ -42,11 +42,18 @@ interface ObsidianViewerHolder {
   then(listener: (child: unknown) => void): void;
 }
 
+// A text item of a page: its index (the selection numbers point at it) and its element.
+export interface PageItem {
+  readonly index: number;
+  readonly el: HTMLElement;
+  readonly vertical: boolean; // the text runs top to bottom (a stamp in the margin, a table heading turned)
+}
+
 export interface PdfPage {
   readonly number: number; // from 1
   readonly el: HTMLElement; // position: relative
   readonly hasText: boolean;
-  items(): HTMLElement[]; // text items, by their index
+  items(): PageItem[]; // text items, by their index
   toView(rect: [left: number, bottom: number, right: number, top: number]): Box; // PDF units to CSS pixels of the page
   toPdf(box: Box): [left: number, bottom: number, right: number, top: number]; // the other way round
   frame(): Box; // the page inside its border, on the screen: where the marks of the page are put
@@ -63,6 +70,8 @@ export interface PdfViewer {
   readonly file: TFile | null;
   readonly el: HTMLElement; // the view's content; its document and window are the pane's
   readonly currentPage: number;
+  // The part of the view where the pages scroll, on the screen: below the toolbar, so a card placed in it covers neither.
+  area(): Box;
   page(number: number): PdfPage | undefined; // rendered pages only
   pages(): PdfPage[];
   onPage(listener: (page: PdfPage) => void): () => void; // a page, or its text, was rendered
@@ -111,9 +120,15 @@ class Viewer implements PdfViewer {
     return this.parts()?.currentPageNumber ?? 1;
   }
 
+  area(): Box {
+    const scroller = this.child.containerEl.querySelector<HTMLElement>(".pdf-container") ?? this.child.containerEl;
+    const r = scroller.getBoundingClientRect();
+    return { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+  }
+
   page(number: number): PdfPage | undefined {
     const view = this.parts()?.getPageView(number - 1);
-    if (!view || !view.viewport || !view.div.dataset.loaded) return undefined;
+    if (!view?.div || !view.viewport || !view.div.dataset.loaded) return undefined;
     return pageOf(view);
   }
 
@@ -181,9 +196,11 @@ class Page implements PdfPage {
     return this.items().length > 0;
   }
 
-  items(): HTMLElement[] {
-    const items = this.view.div.querySelectorAll<HTMLElement>(".textLayerNode");
-    return [...items].sort((a, b) => Number(a.dataset.idx) - Number(b.dataset.idx));
+  items(): PageItem[] {
+    const found = this.view.div.querySelectorAll<HTMLElement>(".textLayerNode");
+    return [...found]
+      .map((el) => ({ index: Number(el.dataset.idx), el, vertical: isVertical(el) }))
+      .sort((a, b) => a.index - b.index);
   }
 
   toView([left, bottom, right, top]: [number, number, number, number]): Box {
@@ -223,30 +240,42 @@ function pageOf(view: PdfJsPageView): PdfPage {
 
 // Obsidian's numbers, as its "Copy link to selection" makes them: the index of the text item and the
 // offset of the selection in it, for the first and the last item. The part is cut at the page's edges.
+// Pieces that run in another direction than the first one (a vertical stamp in the margin) are not in the quote.
 function partOf(page: PdfPage, range: Range): SelectedPart | undefined {
   if (!range.intersectsNode(page.el)) return undefined;
-  const items = page.items().filter((item) => range.intersectsNode(item));
+  const items = page.items().filter((item) => range.intersectsNode(item.el));
   if (items.length === 0) return undefined;
   const first = items[0];
   const last = items[items.length - 1];
-  const from = first.contains(range.startContainer) ? offsetIn(first, range.startContainer, range.startOffset) : 0;
-  const to = last.contains(range.endContainer)
-    ? offsetIn(last, range.endContainer, range.endOffset)
-    : (last.textContent ?? "").length;
+  const from = first.el.contains(range.startContainer) ? offsetIn(first.el, range.startContainer, range.startOffset) : 0;
+  const to = last.el.contains(range.endContainer)
+    ? offsetIn(last.el, range.endContainer, range.endOffset)
+    : (last.el.textContent ?? "").length;
 
-  const pieces = items.map((item) => {
-    const text = item.textContent ?? "";
-    const start = item === first ? from : 0;
-    const end = item === last ? to : text.length;
-    return { text: text.slice(start, end), box: item.getBoundingClientRect() };
-  });
+  const pieces = items
+    .filter((item) => item.vertical === first.vertical)
+    .map((item) => {
+      const text = item.el.textContent ?? "";
+      const start = item === first ? from : 0;
+      const end = item === last ? to : text.length;
+      return { text: text.slice(start, end), box: item.el.getBoundingClientRect() };
+    });
   const lines = textLines(pieces);
   if (lines.length === 0) return undefined;
   return {
     page,
-    selection: [Number(first.dataset.idx), from, Number(last.dataset.idx), to],
+    selection: [first.index, from, last.index, to],
     lines,
   };
+}
+
+// A text item turned by the page (a rotated stamp, a vertical heading). Obsidian turns it with a transform.
+function isVertical(el: HTMLElement): boolean {
+  if (getComputedStyle(el).writingMode.startsWith("vertical")) return true;
+  const transform = getComputedStyle(el).transform;
+  if (!transform || transform === "none") return false;
+  const matrix = new DOMMatrixReadOnly(transform);
+  return Math.abs(matrix.b) > Math.abs(matrix.a);
 }
 
 // Characters from the start of the item to the point. Counts the text itself, so a point in an

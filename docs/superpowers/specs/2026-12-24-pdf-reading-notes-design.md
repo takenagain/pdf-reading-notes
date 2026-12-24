@@ -107,28 +107,42 @@ what is there.
 
 - **Highlights**: a layer above each rendered page, rectangles from the text layer in percent of the page, so zoom does
   not move them. `mix-blend-mode: multiply`; `screen` only where Obsidian darkens the page (`.pdf-container.mod-themed`).
-  One rectangle per text line (rectangles of one line are joined). Areas have an outline. A note on the page is a small
-  mark at the page's left edge. An annotation with a comment has a small dot at its end.
+  The layer has no z-index: a z-index would make it a stacking context, the blend would reach nothing, and black text
+  would turn coloured. The five tints are at 50 % strength on white and any two differ by at least 20 CIEDE2000 there
+  (`tests/tints.test.ts`). One rectangle per text line (rectangles of one line are joined). Areas have an outline. A note
+  on the page is a small mark at the page's left edge. An annotation with a comment has a speech bubble at its end
+  (Obsidian's `message-square` icon, 12 px, filled in the colour of the annotation), a little to the right of the text
+  so it covers the space after the last word. Pieces of text that run in another direction than the piece where the
+  selection starts (a stamp in the margin) are not in the quote and not painted; the link keeps Obsidian's numbers.
 - **Selection bar**: five colours, "Comment", "Copy link". With a mouse it stands above the selection (below it when
   there is no room). On touch devices it is a bar at the lower edge of the PDF view, above Obsidian's own bar and the
   safe area, because iOS puts its own menu above a selection. A click on a colour highlights; "Comment" highlights in
   the colour used last and opens the card with the cursor in the comment. The bar never takes the selection away before
   it has used it.
 - **Card**: a click or tap on a highlight opens a small card beside it: the comment (a text field, saved half a second
-  after the last key and when the card closes), the five colours, "Copy link", "Open in note", "Delete". On a phone it
-  is a sheet at the lower edge, above the keyboard (`visualViewport`). Escape, a click outside or scrolling away closes
-  it. Overlapping highlights: the one with the smallest area under the pointer.
+  after the last key and when the card closes), the five colours, "Copy link", "Open in note", "Delete". The card stays
+  inside the scrolling part of the PDF pane, below the toolbar and the tab header. On a phone it is a sheet at the lower
+  edge, above the keyboard (`visualViewport`). Escape, a click outside or scrolling away closes it. Overlapping
+  highlights: the one with the smallest area under the pointer. Every change the card makes is a job of its own queue:
+  a job that fails shows a notice, and the jobs after it still run. A comment that cannot be saved because its
+  annotation is gone is given back in the notice, with the text the reader typed.
 - **Buttons in the header of the PDF tab** (`view.addAction`, they exist only on PDF tabs): "Notes of this PDF" (opens
-  the panel), "Mark an area" (drag a rectangle, for figures and scans; Escape or a second click ends it), "Note on this
-  page".
+  the panel), "Mark an area" (drag a rectangle, for figures and scans; Escape or a click that is not a drag ends it),
+  "Note on this page". The same three are in the "More options" menu of a PDF tab, always: in a narrow pane Obsidian
+  hides the buttons. "Mark an area" ends with its one rectangle: the tool does not stay on for a second area, and the
+  card of the rectangle opens at once with the cursor in the comment (on a phone the keyboard stays shut for an area).
+  "Note on this page" opens its card at once, with the cursor in the comment, and on a phone the keyboard opens too.
 - A selection that starts or ends inside a word is widened to the whole word. Blanks at its ends are cut off.
 - A selection over several pages makes one annotation per page; the comment goes to the first.
+- Vertical text in the margin (the arXiv stamp of a preprint) is not in a quote that runs over it, and is not painted.
 - The quote joins the lines of the text. A hyphen at the end of a line is removed when the next line goes on with a
   small letter, except: the page has the word with the hyphen inside a line (kept); the page has the joined word
   (removed); the word before the hyphen already has a hyphen (kept); the word before is multi, self, non or semi, the
   rest has four letters or more and the joined word is not an ordinary one such as multiple or seminar (kept).
   Otherwise removed. A next line that starts with a capital or a digit keeps the hyphen.
 - The same selection highlighted twice changes the colour of the first one instead of making a second.
+- A failed write (the vault refuses it, the note is read-only) shows "The change could not be saved", and the reader can
+  try again; nothing is changed silently.
 - A PDF without text (a scan): the first drag that selects nothing on a page without a text layer shows a notice that
   names "Mark an area", once per PDF and session.
 
@@ -154,8 +168,9 @@ does nothing. At most 100 steps per PDF, in memory.
 ## Commands
 
 "Highlight the selected text" (last colour), "Comment on the selected text", "Mark an area", "Note on this page", "Open
-the notes of this PDF", "Open the panel of PDF notes", "Undo", "Redo". No default hotkeys, no ribbon icon. The menu of
-a PDF file has "Open its notes" when there is a note.
+the notes of this PDF", "Open the panel of PDF notes", "Undo", "Redo". Undo and Redo have the hotkeys Mod+Z and
+Mod+Shift+Z; the other commands have no hotkey. No ribbon icon. The menu of a PDF file has "Open its notes" when there
+is a note; the menu "More options" of a PDF tab has the three page actions too.
 
 ## When Obsidian changes
 
@@ -176,6 +191,8 @@ Nothing is written that was not understood.
 | `src/viewer.ts` | The only file that touches the private parts of the PDF view: pages, text layer, selection, events | private |
 | `src/paint.ts` | The layer with highlights, what is under the pointer | DOM |
 | `src/bar.ts`, `src/card.ts`, `src/area.ts` | Selection bar, card, area tool | DOM |
+| `src/place.ts`, `src/queue.ts` | Where a card goes beside a highlight, and the queue of the card's jobs | no |
+| `src/notes-shim.ts` | Temporary: `remove` with its way back, and reading all notes in one go, until `src/notes.ts` has them | no |
 | `src/panel.ts` | The panel | yes |
 | `src/main.ts` | Wiring, commands, buttons | yes |
 
@@ -249,7 +266,8 @@ callout.
 
 ## Checks
 
-- Unit tests (vitest, no Obsidian) for `annotation`, `note-text`, `quote`, `history`, and `notes` with a small vault in
+- Unit tests (vitest, no Obsidian) for `place` and `queue` (the card), the tints of the highlights (`tints`, CIEDE2000 and
+  the layer's stacking), `annotation`, `note-text`, `quote`, `history`, and `notes` with a small vault in
   memory: round trips on random notes; text the plugin did not write is the same byte for byte after any change; damaged
   blocks; missing ids; several notes; properties damaged; CRLF; wiki and Markdown links; names with brackets.
 - In a test copy of Obsidian with real mouse and key events: the wish (select, click, done), comment, colour, delete,
