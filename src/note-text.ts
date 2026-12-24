@@ -43,14 +43,35 @@ function unquote(line: string): string | undefined {
   return line.slice(1).startsWith(" ") ? line.slice(2) : line.slice(1);
 }
 
+// The destination of the first Markdown link in a text: "(...)" with balanced parentheses, or "<...>". A title
+// in quotes after the destination is not part of it.
+function markdownLink(text: string): { raw: string; index: number } | undefined {
+  const open = /\[[^\]]*\]\(/.exec(text);
+  if (!open) return undefined;
+  const start = open.index + open[0].length;
+  if (text[start] === "<") {
+    const close = text.indexOf(">", start);
+    return close < 0 ? undefined : { raw: text.slice(start + 1, close), index: open.index };
+  }
+  let depth = 0;
+  for (let i = start; i < text.length; i++) {
+    if (text[i] === "(") depth++;
+    else if (text[i] === ")") {
+      if (depth === 0) return { raw: text.slice(start, i).trim().replace(/\s+"[^"]*"$/, ""), index: open.index };
+      depth--;
+    }
+  }
+  return undefined;
+}
+
 export function linkParts(text: string): { target: string; sub: string } | undefined {
   const wiki = /\[\[(.+?)\]\]/.exec(text);
-  const markdown = /\[[^\]]*\]\(([^)]+)\)/.exec(text);
+  const markdown = markdownLink(text);
   let raw: string;
   if (wiki && (!markdown || wiki.index <= markdown.index)) {
     raw = wiki[1].split("|")[0];
   } else if (markdown) {
-    raw = markdown[1].trim().replace(/^<(.*)>$/, "$1");
+    raw = markdown.raw;
     try {
       raw = decodeURI(raw);
     } catch {
@@ -61,6 +82,16 @@ export function linkParts(text: string): { target: string; sub: string } | undef
   }
   const hash = raw.indexOf("#");
   return hash < 0 ? { target: raw, sub: "" } : { target: raw.slice(0, hash), sub: raw.slice(hash + 1) };
+}
+
+// The id written inside a callout: a last line "^id" right after the quote, with no comment between them. The
+// body is the lines after the title, without their quote marks. Undefined when there is no such id.
+function insideId(body: readonly string[]): { id: string; at: number } | undefined {
+  let k = 0;
+  while (k < body.length && body[k].startsWith(">")) k++;
+  if (k === 0 || k !== body.length - 1) return undefined;
+  const id = BLOCK_ID.exec(body[k].trim());
+  return id ? { id: id[1], at: k } : undefined;
 }
 
 // A callout as found in the lines: the title line, the body lines after it, and the id line if any.
@@ -125,23 +156,19 @@ function toBlock(lines: Line[], found: Found, note: string): Block | undefined {
   const link = linkParts(title[2]);
   if (!link) return undefined;
   let id = found.idLine === undefined ? "" : BLOCK_ID.exec(lines[found.idLine].text)?.[1] ?? "";
-  // An id written inside the callout, as a last line "> ^id", is read as the id too.
-  let bodyEnd = found.bodyEnd;
-  const inside = found.idLine === undefined && bodyEnd > found.first + 1 ? BLOCK_ID.exec(unquote(lines[bodyEnd - 1].text)?.trim() ?? "") : null;
-  if (inside) {
-    id = inside[1];
-    bodyEnd--;
-  }
-  const body = lines.slice(found.first + 1, bodyEnd).map((l) => unquote(l.text) ?? "");
+  const body = lines.slice(found.first + 1, found.bodyEnd).map((l) => unquote(l.text) ?? "");
+  const inside = found.idLine === undefined ? insideId(body) : undefined;
+  if (inside) id = inside.id;
+  const end = inside ? inside.at : body.length;
   let k = 0;
   const quoteParts: string[] = [];
-  while (k < body.length && body[k].startsWith(">")) {
+  while (k < end && body[k].startsWith(">")) {
     quoteParts.push(unquote(body[k]) ?? "");
     k++;
   }
   const quote = unescapeQuote(quoteParts.map((q) => q.trim()).filter((q) => q !== "").join(" "));
-  while (k < body.length && body[k].trim() === "") k++;
-  const comment = body.slice(k).join("\n").replace(/\s+$/, "");
+  while (k < end && body[k].trim() === "") k++;
+  const comment = body.slice(k, end).join("\n").replace(/\s+$/, "");
   const block: Block = {
     id,
     colour: colourOf(title[1] ?? ""),
@@ -277,14 +304,17 @@ export function rewriteBlock(text: string, block: Block, change: Change): string
   const lines = splitLines(text);
   const callout = scan(lines).found.find((f) => f.first === block.line);
   if (!callout) return text;
+  // The offsets are those of the callout in this text, not of the block the caller read before.
+  const from = lines[callout.first].start;
+  const to = lines[callout.idLine ?? callout.bodyEnd - 1].end;
   let title = lines[callout.first].text;
   if (change.colour !== undefined) {
     title = title.replace(/^(>[ ]?\[!pdf)(?:\|[^\]]*)?(\])/i, `$1|${change.colour}$2`);
   }
   // An id written inside the callout is replaced by the standard form below.
-  const insideId = callout.idLine === undefined && callout.bodyEnd > callout.first + 1 && BLOCK_ID.test(unquote(lines[callout.bodyEnd - 1].text)?.trim() ?? "");
-  const bodyEnd = insideId ? callout.bodyEnd - 1 : callout.bodyEnd;
-  const rawBody = lines.slice(callout.first + 1, bodyEnd).map((l) => l.text);
+  const allBody = lines.slice(callout.first + 1, callout.bodyEnd).map((l) => l.text);
+  const inside = callout.idLine === undefined ? insideId(allBody.map((l) => unquote(l) ?? "")) : undefined;
+  const rawBody = allBody.slice(0, inside ? inside.at : allBody.length);
   let k = 0;
   while (k < rawBody.length && (unquote(rawBody[k]) ?? "").startsWith(">")) k++;
   const quoteRaw = rawBody.slice(0, k);
@@ -304,5 +334,5 @@ export function rewriteBlock(text: string, block: Block, change: Change): string
     const id = block.id !== "" ? block.id : change.id ?? "";
     if (id !== "") out.push("", `^${id}`);
   }
-  return text.slice(0, block.from) + out.join(eol) + text.slice(block.to);
+  return text.slice(0, from) + out.join(eol) + text.slice(to);
 }
