@@ -131,7 +131,16 @@ export class SelectionBar {
       this.hide();
       return;
     }
-    this.show(range.getBoundingClientRect());
+    this.show(this.anchorOf(range));
+  }
+
+  // The bar goes beside the last line of the selection that is on the screen. The box of a selection over several
+  // pages reaches off the screen, and a bar placed beside that box would be out of reach.
+  private anchorOf(range: Range): Box {
+    const win = this.doc.defaultView;
+    const visible = [...range.getClientRects()].filter((r) => r.width > 0 && r.bottom > 0 && (!win || r.top < win.innerHeight));
+    const last = visible.at(-1);
+    return last ?? range.getBoundingClientRect();
   }
 
   private show(text: Box): void {
@@ -147,8 +156,9 @@ export class SelectionBar {
     }
     let top = text.top - bar.height - GAP;
     if (top < GAP) top = text.bottom + GAP; // no room above: below the text
+    top = Math.min(top, win.innerHeight - bar.height - GAP);
     const left = text.left + (text.right - text.left) / 2 - bar.width / 2;
-    this.place(Math.min(Math.max(GAP, left), win.innerWidth - bar.width - GAP), top);
+    this.place(Math.min(Math.max(GAP, left), win.innerWidth - bar.width - GAP), Math.max(GAP, top));
   }
 
   private place(left: number, top: number): void {
