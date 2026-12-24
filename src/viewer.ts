@@ -123,7 +123,9 @@ class Viewer implements PdfViewer {
   area(): Box {
     const scroller = this.child.containerEl.querySelector<HTMLElement>(".pdf-container") ?? this.child.containerEl;
     const r = scroller.getBoundingClientRect();
-    return { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+    // The pages keep their width in a narrow pane and are cut off by it: the visible part is the pane.
+    const pane = this.child.containerEl.getBoundingClientRect();
+    return { left: Math.max(r.left, pane.left), top: r.top, right: Math.min(r.right, pane.right), bottom: r.bottom };
   }
 
   page(number: number): PdfPage | undefined {
