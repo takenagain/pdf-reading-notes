@@ -36,10 +36,10 @@ async function run(seed: number, steps: number): Promise<string[]> {
     const r = random();
     if (r < 0.3) {
       const from = Math.floor(random() * 6);
-      await notes.add(pdf, [{ colour: pick(COLOURS) as Colour, place: { page: 1 + Math.floor(random() * 3), selection: [from, 0, from, 4] }, quote: `q${step}`, comment: "" }]);
+      await notes.add(pdf, [{ colour: pick<Colour>(COLOURS), place: { page: 1 + Math.floor(random() * 3), selection: [from, 0, from, 4] }, quote: `q${step}`, comment: "" }]);
     } else if (r < 0.4) {
       const list = notes.of(pdf);
-      if (list.length > 0) await notes.recolour(pdf, pick(list), pick(COLOURS) as Colour);
+      if (list.length > 0) await notes.recolour(pdf, pick(list), pick<Colour>(COLOURS));
     } else if (r < 0.5) {
       const list = notes.of(pdf);
       if (list.length > 0) await notes.comment(pdf, pick(list), `c${step}`);

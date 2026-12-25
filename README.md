@@ -75,8 +75,11 @@ To remove an annotation by hand, delete its callout (all its lines, the quote an
 
 ```
 npm install
+npm run lint
 npm test
 npm run build
 ```
+
+Two TypeScript versions are installed on purpose: version 7 does the type check (`tsc`), version 6 serves ESLint, whose TypeScript parser cannot use 7 yet. The `overrides` in `package.json` let the lint plugins run on ESLint 10 and keep an old `minimatch` with security notices out; drop them when `eslint-plugin-obsidianmd` no longer needs them.
 
 `npm run build` writes `main.js`; copy it with `manifest.json` and `styles.css` into a vault's `.obsidian/plugins/pdf-reading-notes/` folder to try the plugin.

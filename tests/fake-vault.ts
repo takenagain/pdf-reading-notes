@@ -28,8 +28,8 @@ export class FakeVault implements NotesHost {
     this.cache = new Map();
     for (const path of this.notePaths()) {
       const text = this.files.get(path) ?? this.stale.get(path) ?? "";
-      const values = [...text.matchAll(/^annotates:(?: "?(.*?)"?$|\n((?:  - .*\n?)+))/gm)].flatMap((m) =>
-        m[1] !== undefined ? [m[1]] : [...m[2].matchAll(/^  - "?(.*?)"?$/gm)].map((x) => x[1]),
+      const values = [...text.matchAll(/^annotates:(?: "?(.*?)"?$|\n((?: {2}- .*\n?)+))/gm)].flatMap((m) =>
+        m[1] !== undefined ? [m[1]] : [...m[2].matchAll(/^ {2}- "?(.*?)"?$/gm)].map((x) => x[1]),
       );
       this.cache.set(path, values);
     }
